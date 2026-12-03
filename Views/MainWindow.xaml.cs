@@ -54,6 +54,8 @@ namespace NextValleyDock
         private const int GWL_EXSTYLE = -20;
         private const int GWL_STYLE = -16;
         private const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_POPUP = unchecked((int)0x80000000);
         private const int WS_CAPTION = 0x00C00000;
         private const int WS_THICKFRAME = 0x00040000;
@@ -81,6 +83,8 @@ namespace NextValleyDock
         [DllImport("user32.dll")] private static extern uint TrackPopupMenuEx(IntPtr hmenu, uint fuFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
         [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr hMenu);
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out Helpers.NativeMethods.RECT lpRect);
         [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
         private const uint MF_BYPOSITION = 0x400, MF_STRING = 0x0, MF_SEPARATOR = 0x800;
         private const uint TPM_BOTTOMALIGN = 0x20, TPM_RETURNCMD = 0x100;
@@ -97,6 +101,7 @@ namespace NextValleyDock
         private IntPtr _popupMenu = IntPtr.Zero;
         private IntPtr _hWnd = IntPtr.Zero;   // main window
         private IntPtr _trayHwnd = IntPtr.Zero; // hidden tray message window
+        public IntPtr MessageHwnd => _trayHwnd;
         private Microsoft.UI.Xaml.Window? _trayWindow;
         private static string GetAppIconPath() => Path.Combine(AppContext.BaseDirectory, "Assets", "Project-Valley-Logo-Rounded.ico");
 
@@ -125,6 +130,34 @@ namespace NextValleyDock
             Helpers.SettingsManager.SettingChanged += OnSettingChanged;
             ApplyPanelSettings();
             ApplyCurrentTheme();
+
+            // Keep the active app name from overlapping the left/right panel sections
+            TopBarGrid.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
+            WeatherButton.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
+            StatusArea.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
+            CenterSearchBorder.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
+        }
+
+        /// <summary>
+        /// The search pill is centered, so it can only grow until it reaches the wider of the
+        /// left (weather) or right (status) sections. Cap the app name so it trims with "..." instead.
+        /// </summary>
+        private void UpdateActiveAppNameMaxWidth()
+        {
+            const double gap = 12; // breathing room between center pill and side sections
+
+            double contentWidth = TopBarGrid.ActualWidth - TopBarGrid.Padding.Left - TopBarGrid.Padding.Right;
+            if (contentWidth <= 0) return;
+
+            double sideWidth = Math.Max(WeatherButton.ActualWidth, StatusArea.ActualWidth) + gap;
+            double centerAvailable = contentWidth - 2 * sideWidth;
+
+            // Everything in the center pill except the app name text (search box, icons, paddings)
+            double fixedCenterWidth = CenterSearchBorder.ActualWidth - ActiveAppName.ActualWidth;
+
+            double maxText = Math.Max(0, centerAvailable - fixedCenterWidth);
+            if (Math.Abs(ActiveAppName.MaxWidth - maxText) > 0.5)
+                ActiveAppName.MaxWidth = maxText;
         }
 
         private void OnSettingChanged(object? sender, string settingName)
@@ -175,7 +208,6 @@ namespace NextValleyDock
         }
         private Views.SettingsWindow? _settingsWindow;
         private Views.QuickSettingsWindow? _quickSettingsWindow;
-        private Views.TrayMenuWindow? _trayMenuWindow;
 
         private const uint WM_DISPLAYCHANGE = 0x007E;
         private const uint WM_DPICHANGED = 0x02E0;
@@ -191,6 +223,34 @@ namespace NextValleyDock
                 uint cmd = TrackPopupMenuEx(_popupMenu, TPM_BOTTOMALIGN | TPM_RETURNCMD, pos.X, pos.Y, hwnd, IntPtr.Zero);
                 if (cmd == IDM_SETTINGS) OpenSettings();
                 else if (cmd == IDM_EXIT) Application.Current.Exit();
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmOpenSettings && Helpers.FluidDockService.WmOpenSettings != 0)
+            {
+                OpenSettings();
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmExitApp && Helpers.FluidDockService.WmExitApp != 0)
+            {
+                Helpers.FluidDockService.Instance.Stop();
+                Application.Current.Exit();
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmPositionChanged && Helpers.FluidDockService.WmPositionChanged != 0)
+            {
+                Helpers.SettingsManager.NotifyExternalSettingChanged("DockPositionExternal");
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmTrayClosed && Helpers.FluidDockService.WmTrayClosed != 0)
+            {
+                _isTrayOpen = false;
+                _lastTrayCloseTime = DateTime.Now;
+                AnimateChevron(0);
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmActionCenterClosed && Helpers.FluidDockService.WmActionCenterClosed != 0)
+            {
+                _lastActionCenterCloseTime = DateTime.Now;
                 return IntPtr.Zero;
             }
             if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SETTINGCHANGE)
@@ -236,6 +296,7 @@ namespace NextValleyDock
             if (_popupMenu != IntPtr.Zero) DestroyMenu(_popupMenu);
             _trayWindow?.Close();
             UnregisterAppBar();
+            Helpers.FluidDockService.Instance.Stop();
             Helpers.TaskbarManager.Show();
         }
 
@@ -244,7 +305,11 @@ namespace NextValleyDock
             var appWindow = this.AppWindow;
             
             // Hide from taskbar and Alt-Tab
-            appWindow.IsShownInSwitchers = false;
+            try
+            {
+                appWindow.IsShownInSwitchers = false;
+            }
+            catch { }
 
             var presenter = appWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
             if (presenter != null)
@@ -265,6 +330,12 @@ namespace NextValleyDock
             style &= ~(WS_CAPTION | WS_THICKFRAME);
             style |= WS_POPUP;
             SetWindowLong(hWnd, GWL_STYLE, style);
+
+            // Mark top panel as a tool window so it is treated as part of the desktop and never appears in Alt+Tab or the dock
+            int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_TOOLWINDOW;
+            exStyle &= ~WS_EX_APPWINDOW;
+            SetWindowLong(hWnd, GWL_EXSTYLE, exStyle);
 
             // Screen dimensions
             var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(appWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
@@ -555,6 +626,8 @@ namespace NextValleyDock
         }
 
         private void OpenWidgets(object sender, RoutedEventArgs e) => SimulateWinKey(0x57); // Win + W
+        private DateTime _lastActionCenterCloseTime = DateTime.MinValue;
+
         private void OpenActionCenter(object sender, RoutedEventArgs e)
         {
             if (!Helpers.SettingsManager.UseCustomActionCenter)
@@ -563,37 +636,141 @@ namespace NextValleyDock
                 return;
             }
 
-            if (_quickSettingsWindow == null)
+            if ((DateTime.Now - _lastActionCenterCloseTime).TotalMilliseconds < 250)
             {
-                _quickSettingsWindow = new Views.QuickSettingsWindow();
-                _quickSettingsWindow.Closed += (s, ev) => { _quickSettingsWindow = null; };
+                return;
             }
 
-            // Position it above the dock
-            var appWindow = _quickSettingsWindow.AppWindow;
-            if (appWindow != null)
+            if (Helpers.SettingsManager.UseNativeActionCenter)
             {
-                var workArea = Microsoft.UI.Windowing.DisplayArea.Primary.WorkArea;
-                int windowWidth = 380;
-                int windowHeight = 400;
-                int padding = 20;
-                
-                int x = workArea.X + workArea.Width - windowWidth - padding;
-                int y = workArea.Y + workArea.Height - windowHeight - padding;
-                
-                if (Helpers.SettingsManager.ShowTopPanel)
+                if (_quickSettingsWindow != null)
                 {
-                    y = workArea.Y + Helpers.SettingsManager.PanelHeight + padding;
+                    _quickSettingsWindow.Close();
+                    _quickSettingsWindow = null;
                 }
 
-                appWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, windowWidth, windowHeight));
+                try
+                {
+                    IntPtr hWnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(this.AppWindow.Id);
+                    uint dpi = GetDpiForWindow(hWnd);
+                    double scale = dpi / 96.0;
+
+                    var btn = (sender as FrameworkElement) ?? QuickSettingsButton;
+                    var transform = btn.TransformToVisual(this.Content);
+                    var btnTopLeft = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
+                    POINT pt = new POINT
+                    {
+                        X = (int)Math.Round(btnTopLeft.X * scale),
+                        Y = (int)Math.Round(btnTopLeft.Y * scale)
+                    };
+                    ClientToScreen(hWnd, ref pt);
+                    int anchorX = pt.X + (int)Math.Round(btn.ActualWidth * scale / 2.0);
+                    int anchorY = pt.Y + (int)Math.Round((btn.ActualHeight + 8) * scale);
+                    if (Helpers.SettingsManager.ShowTopPanel && GetWindowRect(hWnd, out var panelRect))
+                    {
+                        anchorY = panelRect.bottom + (int)Math.Round(8 * scale);
+                    }
+
+                    if (Helpers.FluidDockService.Instance.ToggleActionCenterPopup(anchorX, anchorY, _trayHwnd))
+                    {
+                        return;
+                    }
+                }
+                catch { }
             }
+
+            if (_quickSettingsWindow != null)
+            {
+                _quickSettingsWindow.Close();
+                _quickSettingsWindow = null;
+                return;
+            }
+
+            _quickSettingsWindow = new Views.QuickSettingsWindow();
+            _quickSettingsWindow.Closed += (s, ev) =>
+            {
+                _quickSettingsWindow = null;
+                _lastActionCenterCloseTime = DateTime.Now;
+            };
+
+            PositionQuickSettingsWindow((sender as FrameworkElement) ?? QuickSettingsButton);
 
             _quickSettingsWindow.Activate();
             WinUIEx.WindowExtensions.SetForegroundWindow(_quickSettingsWindow);
         }
 
+        private void PositionQuickSettingsWindow(FrameworkElement button)
+        {
+            if (_quickSettingsWindow == null) return;
+            var appWindow = _quickSettingsWindow.AppWindow;
+            if (appWindow == null) return;
+
+            try
+            {
+                IntPtr hWnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(this.AppWindow.Id);
+                uint dpi = GetDpiForWindow(hWnd);
+                double scale = dpi / 96.0;
+
+                double btnWidthDips = button.ActualWidth;
+                double btnHeightDips = button.ActualHeight;
+
+                var transform = button.TransformToVisual(this.Content);
+                var btnTopLeft = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
+
+                POINT pt = new POINT
+                {
+                    X = (int)Math.Round(btnTopLeft.X * scale),
+                    Y = (int)Math.Round(btnTopLeft.Y * scale)
+                };
+                ClientToScreen(hWnd, ref pt);
+
+                int btnWidthPx = (int)Math.Round(btnWidthDips * scale);
+                int btnHeightPx = (int)Math.Round(btnHeightDips * scale);
+                int btnRightPx = pt.X + btnWidthPx;
+                int btnBottomPx = pt.Y + btnHeightPx;
+                int btnCenterXPx = pt.X + (btnWidthPx / 2);
+
+                var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromPoint(
+                    new Windows.Graphics.PointInt32(btnCenterXPx, pt.Y),
+                    Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+                var workArea = displayArea.WorkArea;
+
+                int windowWidthDips = (int)Math.Round(_quickSettingsWindow.Width > 0 ? _quickSettingsWindow.Width : 360);
+                int windowHeightDips = (int)Math.Round(_quickSettingsWindow.Height > 0 ? _quickSettingsWindow.Height : 322);
+                int windowWidthPx = (int)Math.Round(windowWidthDips * scale);
+                int windowHeightPx = (int)Math.Round(windowHeightDips * scale);
+
+                int margin = (int)Math.Round(12 * scale);
+                int minX = workArea.X + margin;
+                int maxX = workArea.X + workArea.Width - windowWidthPx - margin;
+
+                // Center horizontally relative to the trigger button
+                int x = btnCenterXPx - (windowWidthPx / 2);
+                x = Math.Clamp(x, minX, maxX);
+
+                int gap = (int)Math.Round(8 * scale);
+                int panelBottom = btnBottomPx;
+                if (Helpers.SettingsManager.ShowTopPanel && GetWindowRect(hWnd, out var panelRect))
+                {
+                    panelBottom = panelRect.bottom;
+                }
+                int y = panelBottom + gap;
+
+                if (y + windowHeightPx > workArea.Y + workArea.Height - margin)
+                {
+                    y = workArea.Y + workArea.Height - windowHeightPx - margin;
+                }
+
+                appWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, windowWidthPx, windowHeightPx));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MainWindow] PositionQuickSettingsWindow error: {ex}");
+            }
+        }
+
         private DateTime _lastTrayCloseTime = DateTime.MinValue;
+        private bool _isTrayOpen = false;
 
         private async void OpenTrayMenu(object sender, RoutedEventArgs e)
         {
@@ -606,30 +783,52 @@ namespace NextValleyDock
                 return;
             }
 
-            if ((DateTime.Now - _lastTrayCloseTime).TotalMilliseconds < 200)
+            if ((DateTime.Now - _lastTrayCloseTime).TotalMilliseconds < 250)
             {
                 return;
             }
 
-            if (_trayMenuWindow == null)
+            try
             {
-                _trayMenuWindow = new Views.TrayMenuWindow();
-                _trayMenuWindow.Closed += (s, ev) => { 
-                    _trayMenuWindow = null; 
-                    AnimateChevron(0); 
-                    _lastTrayCloseTime = DateTime.Now;
-                };
+                IntPtr hWnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(this.AppWindow.Id);
+                uint dpi = GetDpiForWindow(hWnd);
+                double scale = dpi / 96.0;
 
-                _trayMenuWindow.UpdateWindowSize();
+                int anchorX = 0;
+                int anchorY = (int)Math.Round((Helpers.SettingsManager.PanelHeight + 8) * scale);
 
-                _trayMenuWindow.Activate();
-                WinUIEx.WindowExtensions.SetForegroundWindow(_trayMenuWindow);
-                AnimateChevron(180);
+                if (sender is FrameworkElement btn)
+                {
+                    var transform = btn.TransformToVisual(this.Content);
+                    var btnTopLeft = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
+                    POINT pt = new POINT
+                    {
+                        X = (int)Math.Round(btnTopLeft.X * scale),
+                        Y = (int)Math.Round(btnTopLeft.Y * scale)
+                    };
+                    ClientToScreen(hWnd, ref pt);
+                    int btnWidthPx = (int)Math.Round(btn.ActualWidth * scale);
+                    anchorX = pt.X + (btnWidthPx / 2);
+
+                    if (Helpers.SettingsManager.ShowTopPanel && GetWindowRect(hWnd, out var panelRect))
+                    {
+                        anchorY = panelRect.bottom + (int)Math.Round(8 * scale);
+                    }
+                    else
+                    {
+                        anchorY = pt.Y + (int)Math.Round((btn.ActualHeight + 8) * scale);
+                    }
+                }
+
+                if (Helpers.FluidDockService.Instance.ToggleTrayPopup(anchorX, anchorY, _trayHwnd))
+                {
+                    _isTrayOpen = !_isTrayOpen;
+                    AnimateChevron(_isTrayOpen ? 180 : 0);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                _trayMenuWindow.Close();
-                _trayMenuWindow = null;
+                System.Diagnostics.Debug.WriteLine($"[MainWindow] OpenTrayMenu error: {ex}");
             }
         }
 
@@ -734,13 +933,14 @@ namespace NextValleyDock
                 if (json.RootElement.TryGetProperty("current_weather", out var currentWeather))
                 {
                     double temp = currentWeather.GetProperty("temperature").GetDouble();
+                    int roundedTemp = (int)Math.Round(temp, MidpointRounding.AwayFromZero);
                     int weatherCode = currentWeather.GetProperty("weathercode").GetInt32();
 
                     var (icon, desc, color) = GetWeatherDisplayInfo(weatherCode);
 
                     dispatcher.TryEnqueue(() =>
                     {
-                        WeatherTempTextBlock.Text = $"{Math.Round(temp)}°C";
+                        WeatherTempTextBlock.Text = $"{roundedTemp}°C";
                         WeatherDescTextBlock.Text = desc;
                         WeatherIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(icon));
                     });
@@ -794,6 +994,8 @@ namespace NextValleyDock
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
             _statusTimer.Tick += (s, e) => UpdateStatusIcons();
             _statusTimer.Start();
+            Helpers.HardwareService.AudioDeviceChanged += () => DispatcherQueue.TryEnqueue(UpdateStatusIcons);
+            Helpers.HardwareService.VolumeChanged += (v) => DispatcherQueue.TryEnqueue(UpdateStatusIcons);
             UpdateStatusIcons();
         }
 
@@ -802,41 +1004,69 @@ namespace NextValleyDock
             // --- Battery ---
             if (GetSystemPowerStatus(out var sps))
             {
-                int pct = sps.BatteryLifePercent;
-                bool showPct = false;
-                try
+                if (sps.BatteryFlag == 128)
                 {
-                    using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("SOFTWARE\\NextValleyDock");
-                    if (key?.GetValue("ShowBatteryPercentage") is int val) showPct = val == 1;
-                }
-                catch { }
-                
-                if (showPct && sps.BatteryFlag != 128)
-                {
-                    BatteryPercentageText.Text = $"{pct}%";
-                    BatteryPercentageText.Visibility = Visibility.Visible;
+                    PanelBatteryContainer.Visibility = Visibility.Collapsed;
                 }
                 else
                 {
-                    BatteryPercentageText.Visibility = Visibility.Collapsed;
-                }
+                    PanelBatteryContainer.Visibility = Visibility.Visible;
+                    int pct = sps.BatteryLifePercent <= 100 ? sps.BatteryLifePercent : 100;
+                    bool showPct = false;
+                    try
+                    {
+                        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("SOFTWARE\\NextValleyDock");
+                        if (key?.GetValue("ShowBatteryPercentage") is int val) showPct = val == 1;
+                    }
+                    catch { }
+                    
+                    if (showPct)
+                    {
+                        BatteryPercentageText.Text = $"{pct}%";
+                        BatteryPercentageText.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        BatteryPercentageText.Visibility = Visibility.Collapsed;
+                    }
 
-                if (sps.ACLineStatus == 1) // Plugged in
-                {
-                    BatteryIcon.Glyph = "\xEBB5";
-                }
-                else if (sps.BatteryFlag != 128)
-                {
-                    if (pct <= 10) BatteryIcon.Glyph = "\xE850";
-                    else if (pct <= 20) BatteryIcon.Glyph = "\xE851";
-                    else if (pct <= 30) BatteryIcon.Glyph = "\xE852";
-                    else if (pct <= 40) BatteryIcon.Glyph = "\xE853";
-                    else if (pct <= 50) BatteryIcon.Glyph = "\xE854";
-                    else if (pct <= 60) BatteryIcon.Glyph = "\xE855";
-                    else if (pct <= 70) BatteryIcon.Glyph = "\xE856";
-                    else if (pct <= 80) BatteryIcon.Glyph = "\xE857";
-                    else if (pct <= 90) BatteryIcon.Glyph = "\xE858";
-                    else BatteryIcon.Glyph = "\xE83F";
+                    double fillWidth = Math.Max(1.5, (pct / 100.0) * 15.0);
+                    PanelBatteryFillBar.Width = fillWidth;
+
+                    bool isBatterySaver = sps.SystemStatusFlag == 1;
+                    Helpers.HardwareService.OnPowerSourceObserved(sps.ACLineStatus == 1);
+
+                    if (sps.ACLineStatus == 1) // Plugged in
+                    {
+                        PanelBatteryPlugIcon.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        PanelBatteryPlugIcon.Visibility = Visibility.Collapsed;
+                    }
+
+                    if (isBatterySaver)
+                    {
+                        // ONLY the inside level bar is orange, exactly like Windows 11 OEM!
+                        PanelBatteryFillBar.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
+                    }
+                    else if (sps.ACLineStatus != 1 && pct <= 20)
+                    {
+                        // Red when discharging and low battery
+                        PanelBatteryFillBar.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 232, 17, 35));
+                    }
+                    else
+                    {
+                        // Solid crisp white / theme primary text fill, NEVER transparent null, NEVER dark green!
+                        if (Application.Current.Resources.TryGetValue("TextFillColorPrimaryBrush", out var brushObj) && brushObj is Microsoft.UI.Xaml.Media.Brush textBrush)
+                        {
+                            PanelBatteryFillBar.Background = textBrush;
+                        }
+                        else
+                        {
+                            PanelBatteryFillBar.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
+                        }
+                    }
                 }
             }
 
@@ -917,19 +1147,33 @@ namespace NextValleyDock
             // --- Audio Volume ---
             try
             {
-                using var enumerator = new MMDeviceEnumerator();
-                var dev = enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
-                if (dev.AudioEndpointVolume.Mute)
+                var dev = Helpers.HardwareService.GetDefaultAudioDevice();
+                if (dev != null)
                 {
-                    VolumeIcon.Glyph = "\xE74F";
+                    if (dev.AudioEndpointVolume.Mute)
+                    {
+                        VolumeIcon.Glyph = "\xE74F";
+                    }
+                    else
+                    {
+                        string icon = Helpers.HardwareService.GetCurrentAudioDeviceIcon();
+                        if (icon == "\xE7F6")
+                        {
+                            VolumeIcon.Glyph = "\xE7F6"; // Headphone icon
+                        }
+                        else
+                        {
+                            float vol = dev.AudioEndpointVolume.MasterVolumeLevelScalar;
+                            if (vol == 0) VolumeIcon.Glyph = "\xE992";
+                            else if (vol < 0.33) VolumeIcon.Glyph = "\xE993";
+                            else if (vol < 0.66) VolumeIcon.Glyph = "\xE994";
+                            else VolumeIcon.Glyph = "\xE767";
+                        }
+                    }
                 }
                 else
                 {
-                    float vol = dev.AudioEndpointVolume.MasterVolumeLevelScalar;
-                    if (vol == 0) VolumeIcon.Glyph = "\xE992";
-                    else if (vol < 0.33) VolumeIcon.Glyph = "\xE993";
-                    else if (vol < 0.66) VolumeIcon.Glyph = "\xE994";
-                    else VolumeIcon.Glyph = "\xE767";
+                    VolumeIcon.Glyph = "\xE74F";
                 }
             }
             catch

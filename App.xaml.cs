@@ -9,25 +9,39 @@ namespace NextValleyDock
     /// </summary>
     public partial class App : Application
     {
+        public App()
+        {
+            this.InitializeComponent();
+
+            try
+            {
+                string lang = Helpers.SettingsManager.Language;
+                if (lang != "Default")
+                {
+                    Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = lang;
+                }
+            }
+            catch { }
+        }
+
         protected override void OnLaunched(LaunchActivatedEventArgs e)
         {
-            string lang = Helpers.SettingsManager.Language;
-            if (lang != "Default")
+            try
             {
-                Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = lang;
+                m_window = new MainWindow();
+                WinUIEx.WindowExtensions.SetIcon(m_window, "Assets/Project-Valley-Logo.png");
+                m_window.Activate();
+
+                // System tray is now handled natively by NextValleyFluidDock (zero Explorer DLL injection)
+
+                Helpers.SettingsManager.SettingChanged += OnSettingChanged;
+                ApplyDockSettings();
             }
-
-            m_window = new MainWindow();
-            WinUIEx.WindowExtensions.SetIcon(m_window, "Assets/Project-Valley-Logo.png");
-            m_window.Activate();
-
-            Helpers.TrayService.Instance.Start();
-
-            m_dockWindow = new Views.DockWindow();
-            WinUIEx.WindowExtensions.SetIcon(m_dockWindow, "Assets/Project-Valley-Logo.png");
-            
-            Helpers.SettingsManager.SettingChanged += OnSettingChanged;
-            ApplyDockSettings();
+            catch (Exception ex)
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "startup_error.txt"), ex.ToString());
+                System.Diagnostics.Debug.WriteLine($"INIT ERROR: {ex.Message}");
+            }
         }
 
         private void OnSettingChanged(object? sender, string settingName)
@@ -36,35 +50,45 @@ namespace NextValleyDock
             {
                 m_window?.DispatcherQueue.TryEnqueue(() => ApplyDockSettings());
             }
+            else if (settingName.StartsWith("Dock", StringComparison.Ordinal) ||
+                     settingName.StartsWith("Search", StringComparison.Ordinal) ||
+                     settingName == "Theme" || settingName == "Language")
+            {
+                Helpers.FluidDockService.Instance.NotifySettingsChanged();
+            }
         }
 
-private bool _isStartup = true;
+        private bool _isStartup = true;
 
         private void ApplyDockSettings()
         {
-            if (m_dockWindow == null) return;
-
             if (Helpers.SettingsManager.ShowDock)
             {
-                m_dockWindow.Activate();
+                IntPtr parentHwnd = m_window?.MessageHwnd ?? IntPtr.Zero;
+                Helpers.FluidDockService.Instance.Start(parentHwnd);
 
                 if (Helpers.SettingsManager.HideTaskbar)
+                {
                     Helpers.TaskbarManager.Hide();
+                }
                 else if (!_isStartup)
+                {
                     Helpers.TaskbarManager.Show();
+                }
             }
             else
             {
-                m_dockWindow.AppWindow.Hide();
+                Helpers.FluidDockService.Instance.Stop();
                 if (!_isStartup)
+                {
                     Helpers.TaskbarManager.Show();
+                }
             }
 
             _isStartup = false;
         }
 
-        private Window? m_window;
-        private Views.DockWindow? m_dockWindow;
+        private MainWindow? m_window;
 
         /// <summary>
         /// Invoked when Navigation to a certain page fails

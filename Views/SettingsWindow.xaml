@@ -37,6 +37,18 @@
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
 
+            <NavigationViewItem x:Uid="NavStartMenu" Tag="StartMenu">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE71D;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem x:Uid="NavSearch" Tag="Search">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE721;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
             <NavigationViewItem x:Uid="NavDynamicDock" Tag="DynamicDock">
                 <NavigationViewItem.Icon>
                     <PathIcon Data="F0 M 6,1.25 H 18 A 4.75,4.75 0 0 1 22.75,6 V 18 A 4.75,4.75 0 0 1 18,22.75 H 6 A 4.75,4.75 0 0 1 1.25,18 V 6 A 4.75,4.75 0 0 1 6,1.25 Z M 6,2.75 H 18 A 3.25,3.25 0 0 1 21.25,6 V 18 A 3.25,3.25 0 0 1 18,21.25 H 6 A 3.25,3.25 0 0 1 2.75,18 V 6 A 3.25,3.25 0 0 1 6,2.75 Z M 7.5,17 H 13 A 1.5,1.5 0 0 1 14.5,18.5 V 18.5 A 1.5,1.5 0 0 1 13,20 H 7.5 A 1.5,1.5 0 0 1 6,18.5 V 18.5 A 1.5,1.5 0 0 1 7.5,17 Z M 16.5,17 H 16.5 A 1.5,1.5 0 0 1 18,18.5 V 18.5 A 1.5,1.5 0 0 1 16.5,20 H 16.5 A 1.5,1.5 0 0 1 15,18.5 V 18.5 A 1.5,1.5 0 0 1 16.5,17 Z" />
@@ -287,6 +299,29 @@
                         </Grid>
                     </Border>
 
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#2E7D32">
+                                <FontIcon Glyph="&#xE945;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingUseNativeActionCenter" FontSize="14"/>
+                                <TextBlock x:Uid="SettingUseNativeActionCenterDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="UseNativeActionCenterToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                          OnContent="" OffContent="" Toggled="ToggleUseNativeActionCenter_Toggled"/>
+                        </Grid>
+                    </Border>
+
                     <TextBlock x:Uid="HeaderWeather" FontSize="13" FontWeight="SemiBold" Margin="2,8,0,6"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
 
@@ -332,15 +367,18 @@
                 <StackPanel x:Name="DockPage" Spacing="4" Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,0,0,20">
                         <TextBlock x:Uid="TitleDock" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Border CornerRadius="6" Background="#22FFB900" BorderBrush="#88FFB900" BorderThickness="1" Padding="8,4" VerticalAlignment="Center">
-                            <TextBlock x:Uid="BadgeUnderConstruction" Foreground="#FFA000" FontSize="12" FontWeight="SemiBold"/>
+                        <Border CornerRadius="6" Background="#220078D7" BorderBrush="#880078D7" BorderThickness="1" Padding="8,4" VerticalAlignment="Center">
+                            <TextBlock Text="Native C++ FluidDock" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontSize="12" FontWeight="SemiBold"/>
                         </Border>
                     </StackPanel>
 
-                    <Border CornerRadius="8" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    <TextBlock x:Uid="HeaderDockBehavior" FontSize="13" FontWeight="SemiBold" Margin="2,4,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1" Padding="16">
-                        <StackPanel Spacing="16">
+                        <StackPanel Spacing="14">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -378,7 +416,440 @@
                                 <ToggleSwitch x:Name="HideTaskbarToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
                                               OnContent="" OffContent="" Toggled="ToggleHideTaskbar_Toggled"/>
                             </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#2E7D32">
+                                    <FontIcon Glyph="&#xE74B;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockAutoHide" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockAutoHideDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DockAutoHideToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                              OnContent="" OffContent="" Toggled="DockAutoHideToggle_Toggled"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#6B4FA0">
+                                    <FontIcon Glyph="&#xE740;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockReserveSpace" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockReserveSpaceDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DockReserveSpaceToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                              OnContent="" OffContent="" Toggled="DockReserveSpaceToggle_Toggled"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#00838F">
+                                    <FontIcon Glyph="&#xE737;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockPreviews" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockPreviewsDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DockShowPreviewsToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                              OnContent="" OffContent="" Toggled="DockShowPreviewsToggle_Toggled"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#1565C0">
+                                    <FontIcon Glyph="&#xE7F4;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockMultiMonitor" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockMultiMonitorDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DockMultiMonitorToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                              OnContent="" OffContent="" Toggled="DockMultiMonitorToggle_Toggled"/>
+                            </Grid>
                         </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Uid="HeaderDockLayout" FontSize="13" FontWeight="SemiBold" Margin="2,16,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#5C6BC0">
+                                    <FontIcon Glyph="&#xE759;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockPosition" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockPositionDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ComboBox x:Name="DockPositionComboBox" Grid.Column="2" MinWidth="150" VerticalAlignment="Center"
+                                          SelectionChanged="DockPositionComboBox_SelectionChanged">
+                                    <ComboBoxItem x:Uid="DockPosBottom" Tag="0"/>
+                                    <ComboBoxItem x:Uid="DockPosTop" Tag="1"/>
+                                    <ComboBoxItem x:Uid="DockPosLeft" Tag="2"/>
+                                    <ComboBoxItem x:Uid="DockPosRight" Tag="3"/>
+                                </ComboBox>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#0078D7">
+                                    <FontIcon Glyph="&#xE740;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockIconSize" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockIconSizeDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockIconSizeSlider" Grid.Column="2" Minimum="24" Maximum="72" Value="42" VerticalAlignment="Center"
+                                        ValueChanged="DockIconSizeSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockIconSizeValue" Grid.Column="3" Text="42 px" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#0097A7">
+                                    <FontIcon Glyph="&#xE76F;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockIconSpacing" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockIconSpacingDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockIconSpacingSlider" Grid.Column="2" Minimum="2" Maximum="24" Value="6" VerticalAlignment="Center"
+                                        ValueChanged="DockIconSpacingSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockIconSpacingValue" Grid.Column="3" Text="6 px" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#7B1FA2">
+                                    <FontIcon Glyph="&#xE739;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockCorners" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockCornersDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ComboBox x:Name="DockCornersComboBox" Grid.Column="2" MinWidth="150" VerticalAlignment="Center"
+                                          SelectionChanged="DockCornersComboBox_SelectionChanged">
+                                    <ComboBoxItem x:Uid="DockCornersRounded" Tag="0"/>
+                                    <ComboBoxItem x:Uid="DockCornersSmall" Tag="1"/>
+                                    <ComboBoxItem x:Uid="DockCornersSquare" Tag="2"/>
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Uid="HeaderDockGlass" FontSize="13" FontWeight="SemiBold" Margin="2,16,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#0288D1">
+                                    <FontIcon Glyph="&#xE790;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockGlassBlur" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockGlassBlurDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockGlassBlurSlider" Grid.Column="2" Minimum="0" Maximum="80" Value="52" VerticalAlignment="Center"
+                                        ValueChanged="DockGlassSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockGlassBlurValue" Grid.Column="3" Text="52" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#00ACC1">
+                                    <FontIcon Glyph="&#xE793;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockGlassOpacity" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockGlassOpacityDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockGlassOpacitySlider" Grid.Column="2" Minimum="0" Maximum="90" Value="58" VerticalAlignment="Center"
+                                        ValueChanged="DockGlassSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockGlassOpacityValue" Grid.Column="3" Text="58%" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#8E24AA">
+                                    <FontIcon Glyph="&#xE790;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockGlassSaturation" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockGlassSaturationDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockGlassSaturationSlider" Grid.Column="2" Minimum="0" Maximum="250" Value="175" VerticalAlignment="Center"
+                                        ValueChanged="DockGlassSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockGlassSaturationValue" Grid.Column="3" Text="175%" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#F9A825">
+                                    <FontIcon Glyph="&#xE706;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Uid="SettingDockGlassEdgeLight" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockGlassEdgeLightDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Slider x:Name="DockGlassEdgeLightSlider" Grid.Column="2" Minimum="0" Maximum="100" Value="18" VerticalAlignment="Center"
+                                        ValueChanged="DockGlassSlider_ValueChanged"/>
+                                <TextBlock x:Name="DockGlassEdgeLightValue" Grid.Column="3" Text="18%" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- STARTMENU PAGE -->
+                <StackPanel x:Name="StartMenuPage" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Uid="TitleStartMenu" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"/>
+
+                    <TextBlock x:Uid="HeaderStartMenuGeneral" FontSize="13" FontWeight="SemiBold" Margin="2,8,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                <FontIcon Glyph="&#xE71D;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingDockStartMenu" FontSize="14"/>
+                                <TextBlock x:Uid="SettingDockStartMenuDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="DockStartMenuToggle" Grid.Column="2"
+                                          Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                          OnContent="" OffContent=""
+                                          Toggled="DockStartMenuToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,8,0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#2E7D32">
+                                <FontIcon Glyph="&#xE765;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Uid="SettingStartMenuShortcutsTitle" FontSize="14"/>
+                                <TextBlock x:Uid="SettingStartMenuShortcutsDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ZOEKEN PAGE -->
+                <StackPanel x:Name="SearchPage" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Uid="TitleSearch" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"/>
+
+                    <TextBlock x:Uid="HeaderSearchGeneral" FontSize="13" FontWeight="SemiBold" Margin="2,8,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                <FontIcon Glyph="&#xE721;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingSearchEnabled" FontSize="14"/>
+                                <TextBlock x:Uid="SettingSearchEnabledDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="SearchEnabledToggle" Grid.Column="2"
+                                          Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                          OnContent="" OffContent=""
+                                          Toggled="SearchEnabledToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#3949AB">
+                                <FontIcon Glyph="&#xE765;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingSearchShortcut" FontSize="14"/>
+                                <TextBlock x:Uid="SettingSearchShortcutDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="SearchShortcutButton" MinWidth="136" Content="Alt + Space"
+                                        Click="SearchShortcutButton_Click"/>
+                                <Button x:Name="ResetSearchShortcutButton" x:Uid="ResetSearchShortcutButton"
+                                        Click="ResetSearchShortcutButton_Click" Padding="9,6">
+                                    <FontIcon Glyph="&#xE777;" FontSize="14"/>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock x:Uid="HeaderSearchEffects" FontSize="13" FontWeight="SemiBold" Margin="2,20,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#1CC8FF" Offset="0.0"/>
+                                        <GradientStop Color="#8C5CF5" Offset="0.5"/>
+                                        <GradientStop Color="#FF5E9C" Offset="1.0"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE734;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingSearchEdgeGlow" FontSize="14"/>
+                                <TextBlock x:Uid="SettingSearchEdgeGlowDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="SearchEdgeGlowToggle" Grid.Column="2"
+                                          Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                          OnContent="" OffContent=""
+                                          Toggled="SearchEdgeGlowToggle_Toggled"/>
+                        </Grid>
                     </Border>
                 </StackPanel>
 

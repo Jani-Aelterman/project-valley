@@ -103,6 +103,151 @@ namespace NextValleyDock.Helpers
             set => SetBool("HideTaskbar", value);
         }
 
+        // FluidDock settings (read directly by NextValleyFluidDock.exe from HKCU\SOFTWARE\NextValleyDock)
+        public static int DockPosition
+        {
+            get => GetInt("DockPosition", 0); // 0=Bottom, 1=Top, 2=Left, 3=Right
+            set => SetInt("DockPosition", Math.Clamp(value, 0, 3));
+        }
+
+        public static bool DockAutoHide
+        {
+            get => GetBool("DockAutoHide", true);
+            set => SetBool("DockAutoHide", value);
+        }
+
+        public static bool DockReserveSpace
+        {
+            get => GetBool("DockReserveSpace", false);
+            set => SetBool("DockReserveSpace", value);
+        }
+
+        public static int DockIconSize
+        {
+            get => GetInt("DockIconSize", 42);
+            set => SetInt("DockIconSize", Math.Clamp(value, 24, 72));
+        }
+
+        public static int DockIconSpacing
+        {
+            get => GetInt("DockIconSpacing", 6);
+            set => SetInt("DockIconSpacing", Math.Clamp(value, 2, 24));
+        }
+
+        public static bool DockShowPreviews
+        {
+            get => GetBool("DockShowPreviews", true);
+            set => SetBool("DockShowPreviews", value);
+        }
+
+        public static int DockGlassBlur
+        {
+            get => GetInt("DockGlassBlur", 52);
+            set => SetInt("DockGlassBlur", Math.Clamp(value, 0, 80));
+        }
+
+        public static int DockGlassOpacity
+        {
+            get => GetInt("DockGlassOpacity", 58);
+            set => SetInt("DockGlassOpacity", Math.Clamp(value, 0, 90));
+        }
+
+        public static int DockGlassSaturation
+        {
+            get => GetInt("DockGlassSaturation", 175);
+            set => SetInt("DockGlassSaturation", Math.Clamp(value, 0, 250));
+        }
+
+        public static int DockGlassEdgeLight
+        {
+            get => GetInt("DockGlassEdgeLight", 18);
+            set => SetInt("DockGlassEdgeLight", Math.Clamp(value, 0, 100));
+        }
+
+        public static int DockCorners
+        {
+            get => GetInt("DockCorners", 0); // 0=Rounded, 1=Slightly rounded, 2=Square
+            set => SetInt("DockCorners", Math.Clamp(value, 0, 2));
+        }
+
+        public static bool DockMultiMonitor
+        {
+            get => GetBool("DockMultiMonitor", true);
+            set => SetBool("DockMultiMonitor", value);
+        }
+
+        public static bool DockStartMenu
+        {
+            get => GetBool("DockStartMenu", true);
+            set => SetBool("DockStartMenu", value);
+        }
+
+        // FluidWin Quick Search & Copilot-style edge glow settings
+        public static bool SearchEnabled
+        {
+            get => GetBool("SearchEnabled", true);
+            set => SetBool("SearchEnabled", value);
+        }
+
+        public static bool SearchEdgeGlow
+        {
+            get => GetBool("SearchEdgeGlow", true);
+            set => SetBool("SearchEdgeGlow", value);
+        }
+
+        // Win32 modifier bitmask: MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4, MOD_WIN=8 (default: Alt)
+        public static int SearchShortcutModifiers
+        {
+            get => GetInt("SearchShortcutModifiers", 1);
+            set => SetInt("SearchShortcutModifiers", value);
+        }
+
+        // Win32 virtual key code (default: 0x20 = VK_SPACE)
+        public static int SearchShortcutKey
+        {
+            get => GetInt("SearchShortcutKey", 0x20);
+            set => SetInt("SearchShortcutKey", value);
+        }
+
+        public static string FormatShortcut(int mods, int vk)
+        {
+            var parts = new System.Collections.Generic.List<string>(4);
+            if ((mods & 2) != 0) parts.Add("Ctrl");
+            if ((mods & 1) != 0) parts.Add("Alt");
+            if ((mods & 4) != 0) parts.Add("Shift");
+            if ((mods & 8) != 0) parts.Add("Win");
+
+            string keyName = vk switch
+            {
+                0x20 => "Space",
+                0x09 => "Tab",
+                0x0D => "Enter",
+                0x08 => "Backspace",
+                >= 0x30 and <= 0x39 => ((char)vk).ToString(),
+                >= 0x41 and <= 0x5A => ((char)vk).ToString(),
+                >= 0x70 and <= 0x87 => $"F{vk - 0x6F}",
+                0xC0 => "`",
+                0xBD => "-",
+                0xBB => "=",
+                0xDB => "[",
+                0xDD => "]",
+                0xDC => "\\",
+                0xBA => ";",
+                0xDE => "'",
+                0xBC => ",",
+                0xBE => ".",
+                0xBF => "/",
+                _ => ((Windows.System.VirtualKey)vk).ToString()
+            };
+            parts.Add(keyName);
+            return string.Join(" + ", parts);
+        }
+
+        public static void NotifyExternalSettingChanged(string settingName)
+        {
+            SettingChanged?.Invoke(null, settingName);
+        }
+
         public static bool UseCustomTrayMenu
         {
             get => GetBool("UseCustomTrayMenu", true);
@@ -113,6 +258,12 @@ namespace NextValleyDock.Helpers
         {
             get => GetBool("UseCustomActionCenter", true);
             set => SetBool("UseCustomActionCenter", value);
+        }
+
+        public static bool UseNativeActionCenter
+        {
+            get => GetBool("UseNativeActionCenter", true);
+            set => SetBool("UseNativeActionCenter", value);
         }
 
         public static string Latitude

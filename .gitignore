@@ -493,3 +493,9 @@ logs/
 AIgnore/
 weather*.json
 weather_error.txt
+
+# Native C++ FluidDock build artifacts (auto-built by NextValleyDock.csproj)
+FluidDock/NextValleyFluidDock.exe
+FluidDock/_build_tmp.cmd
+FluidDock/*.obj
+FluidDock/*.pdb

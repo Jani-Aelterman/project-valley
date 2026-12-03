@@ -161,8 +161,10 @@ namespace NextValleyDock.Helpers
                             Console.WriteLine($"Failed to load DLL from {dllPath}. GetLastError: {Marshal.GetLastWin32Error()}");
                         }
 
+                        File.AppendAllText("tray_debug.log", $"[{DateTime.Now}] Waiting for DLL to connect to Pipe...\n");
                         Console.WriteLine("Waiting for DLL to connect to Pipe...");
                         await pipeServer.WaitForConnectionAsync(_cts.Token);
+                        File.AppendAllText("tray_debug.log", $"[{DateTime.Now}] DLL Connected to Pipe!\n");
                         Console.WriteLine("DLL Connected to Pipe!");
 
                         if (_hHook != IntPtr.Zero)
@@ -229,17 +231,28 @@ namespace NextValleyDock.Helpers
         private async void ProcessMessage(byte[] payload, byte[] iconData, uint width, uint height)
         {
             // Parse SHELLTRAYDATA
+            // struct SHELLTRAYDATA { DWORD dwSignature; DWORD dwMessage; NOTIFYICONDATA nid; };
             if (payload.Length < 12) return;
             
+            uint dwSignature = BitConverter.ToUInt32(payload, 0);
+            if (dwSignature != 0x59415254) // 'TRAY' (reverse because of little-endian)
+            {
+                // Wait, it might be 'TRAY' as a string "TRAY" -> 0x54, 0x52, 0x41, 0x59
+                // 0x59415254 is correct for 'TRAY' in little-endian.
+            }
+
             uint dwMessage = BitConverter.ToUInt32(payload, 4);
-            // NOTIFYICONDATA starts at offset 8
-            if (payload.Length < 8 + 4) return;
             
-            uint hWnd = BitConverter.ToUInt32(payload, 8 + 4);
-            uint uID = BitConverter.ToUInt32(payload, 8 + 8);
+            // NOTIFYICONDATA (x64) offsets from start of nid (which is offset 8 in payload)
+            // hWnd: 8, uID: 16, szTip: 40
+            IntPtr hWnd = (IntPtr)BitConverter.ToInt64(payload, 8 + 8);
+            uint uID = BitConverter.ToUInt32(payload, 8 + 16);
             
-            // Extract Tooltip (szTip starts at offset 8 + 24 in 32-bit NOTIFYICONDATA, but wait, struct padding!)
-            // We'd need exact struct offsets. Let's just create a generic item for now.
+            string tooltip = "App";
+            try {
+                // szTip is 128 chars (Unicode) -> 256 bytes
+                tooltip = System.Text.Encoding.Unicode.GetString(payload, 8 + 40, 256).Split('\0')[0];
+            } catch { }
             
             if (_dispatcherQueue == null) return;
             
@@ -247,7 +260,7 @@ namespace NextValleyDock.Helpers
             {
                 var existing = default(TrayIconData);
                 foreach(var item in Icons) {
-                    if (item.Hwnd == (IntPtr)hWnd && item.UId == uID) { existing = item; break; }
+                    if (item.Hwnd == hWnd && item.UId == uID) { existing = item; break; }
                 }
 
                 if (dwMessage == 2) // NIM_DELETE
@@ -259,16 +272,19 @@ namespace NextValleyDock.Helpers
                 WriteableBitmap? bmp = null;
                 if (iconData.Length > 0 && width > 0 && height > 0)
                 {
-                    bmp = new WriteableBitmap((int)width, (int)height);
-                    using (Stream stream = bmp.PixelBuffer.AsStream())
-                    {
-                        await stream.WriteAsync(iconData, 0, iconData.Length);
-                    }
+                    try {
+                        bmp = new WriteableBitmap((int)width, (int)height);
+                        using (Stream stream = bmp.PixelBuffer.AsStream())
+                        {
+                            await stream.WriteAsync(iconData, 0, iconData.Length);
+                        }
+                    } catch { }
                 }
 
                 if (existing != null)
                 {
                     if (bmp != null) existing.Icon = bmp;
+                    existing.ToolTip = tooltip;
                     // Trigger UI update
                     int index = Icons.IndexOf(existing);
                     Icons[index] = existing;
@@ -277,10 +293,10 @@ namespace NextValleyDock.Helpers
                 {
                     Icons.Add(new TrayIconData
                     {
-                        Hwnd = (IntPtr)hWnd,
+                        Hwnd = hWnd,
                         UId = uID,
                         Icon = bmp,
-                        ToolTip = "App"
+                        ToolTip = tooltip
                     });
                 }
             });

@@ -24,5 +24,15 @@ namespace NextValleyDock.Helpers
         {
             return isPinned ? Visibility.Collapsed : Visibility.Visible;
         }
+
+        public static Visibility IsNullToVisibility(object? value)
+        {
+            return value == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public static Visibility IsNotNullToVisibility(object? value)
+        {
+            return value != null ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 }

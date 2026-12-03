@@ -62,7 +62,22 @@
         <Content Include="TrayHook\TrayHook.dll">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
+        <Content Include="FluidDock\NextValleyFluidDock.exe">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
     </ItemGroup>
+
+    <ItemGroup>
+        <FluidDockSource Include="FluidDock\main.cpp;FluidDock\*.h;FluidDock\build.ps1" />
+    </ItemGroup>
+
+    <Target Name="BuildFluidDock"
+            BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+            Inputs="@(FluidDockSource)"
+            Outputs="$(MSBuildProjectDirectory)\FluidDock\NextValleyFluidDock.exe">
+        <Message Importance="High" Text="Building native FluidDock backend (NextValleyFluidDock.exe)..." />
+        <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\FluidDock\build.ps1&quot; -Platform x64 -Configuration Release" />
+    </Target>
 
     <ItemGroup>
         <None Remove="NextValleyDock.slnx" />

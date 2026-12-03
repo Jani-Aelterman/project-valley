@@ -77,10 +77,12 @@
   <data name="MenuUnpinFromTaskbar.Text" xml:space="preserve"><value>Van taakbalk losmaken</value></data>
   <data name="StartButton.ToolTipService.ToolTip" xml:space="preserve"><value>Start</value></data>
   
-  <data name="SettingsWindow.Title" xml:space="preserve"><value>Next Valley &#x2014; Instellingen</value></data>
+  <data name="SettingsWindow.Title" xml:space="preserve"><value>Project Valley &#x2014; Instellingen</value></data>
   <data name="NavGeneral.Content" xml:space="preserve"><value>Algemeen</value></data>
   <data name="NavPanel.Content" xml:space="preserve"><value>Paneel</value></data>
   <data name="NavDock.Content" xml:space="preserve"><value>Dock</value></data>
+  <data name="NavStartMenu.Content" xml:space="preserve"><value>Startmenu</value></data>
+  <data name="NavSearch.Content" xml:space="preserve"><value>Zoeken</value></data>
   <data name="NavDynamicDock.Content" xml:space="preserve"><value>Dynamisch Dock</value></data>
   <data name="TitleGeneral.Text" xml:space="preserve"><value>Algemeen</value></data>
   <data name="HeaderSystem.Text" xml:space="preserve"><value>Systeem</value></data>
@@ -120,7 +122,7 @@
   <data name="TitleDynamicDock.Text" xml:space="preserve"><value>Dynamisch Dock</value></data>
   <data name="DynamicDockDesc1.Text" xml:space="preserve"><value>Geavanceerde functies zoals automatisch uitklappende app-groepen en systeemvak</value></data>
   <data name="DynamicDockDesc2.Text" xml:space="preserve"><value>Binnenkort in een toekomstige versie</value></data>
-  <data name="MainWindow.Title" xml:space="preserve"><value>Next Valley Paneel</value></data>
+  <data name="MainWindow.Title" xml:space="preserve"><value>Project Valley Paneel</value></data>
   <data name="MenuExit.Text" xml:space="preserve"><value>Project Valley afsluiten</value></data>
   <data name="TooltipWeather.ToolTipService.ToolTip" xml:space="preserve"><value>Weer</value></data>
   <data name="SearchBox.PlaceholderText" xml:space="preserve"><value>Typ hier om te zoeken...</value></data>
@@ -145,7 +147,59 @@
   <data name="ThemeDark.Content" xml:space="preserve"><value>Donker</value></data>
   <data name="HeaderFlyouts.Text" xml:space="preserve"><value>Menu's</value></data>
   <data name="SettingUseCustomTrayMenu.Text" xml:space="preserve"><value>Gebruik eigen Systeemvak</value></data>
-  <data name="SettingUseCustomTrayMenuDesc.Text" xml:space="preserve"><value>Gebruik het Next Valley systeemvak in plaats van de Windows versie</value></data>
+  <data name="SettingUseCustomTrayMenuDesc.Text" xml:space="preserve"><value>Gebruik het Project Valley systeemvak in plaats van de Windows versie</value></data>
   <data name="SettingUseCustomActionCenter.Text" xml:space="preserve"><value>Gebruik eigen Actiecentrum</value></data>
-  <data name="SettingUseCustomActionCenterDesc.Text" xml:space="preserve"><value>Gebruik het Next Valley actiecentrum in plaats van de Windows versie</value></data>
+  <data name="SettingUseCustomActionCenterDesc.Text" xml:space="preserve"><value>Gebruik het Project Valley actiecentrum in plaats van de Windows versie</value></data>
+  <data name="SettingUseNativeActionCenter.Text" xml:space="preserve"><value>C++ Actiecentrum gebruiken (sneller)</value></data>
+  <data name="SettingUseNativeActionCenterDesc.Text" xml:space="preserve"><value>Gebruik het lichtgewicht native C++ actiecentrum in de stijl van het dock. Zet dit uit om tijdelijk het oude WinUI 3 actiecentrum te gebruiken.</value></data>
+  <data name="HeaderDockBehavior.Text" xml:space="preserve"><value>Gedrag</value></data>
+  <data name="HeaderDockLayout.Text" xml:space="preserve"><value>Positie en formaat</value></data>
+  <data name="HeaderDockGlass.Text" xml:space="preserve"><value>Glas-effect</value></data>
+  <data name="SettingDockAutoHide.Text" xml:space="preserve"><value>Automatisch verbergen</value></data>
+  <data name="SettingDockAutoHideDesc.Text" xml:space="preserve"><value>Verberg het dock automatisch onder gemaximaliseerde of overlappende vensters</value></data>
+  <data name="SettingDockReserveSpace.Text" xml:space="preserve"><value>Schermruimte reserveren</value></data>
+  <data name="SettingDockReserveSpaceDesc.Text" xml:space="preserve"><value>Laat gemaximaliseerde vensters boven het dock stoppen</value></data>
+  <data name="SettingDockPreviews.Text" xml:space="preserve"><value>Live venstervoorbeelden</value></data>
+  <data name="SettingDockPreviewsDesc.Text" xml:space="preserve"><value>Toon live previews van open vensters wanneer je over een icoon zweeft</value></data>
+  <data name="SettingDockMultiMonitor.Text" xml:space="preserve"><value>Meerdere schermen volgen</value></data>
+  <data name="SettingDockMultiMonitorDesc.Text" xml:space="preserve"><value>Verplaats het dock naar het scherm waar je de muis tegen de rand brengt</value></data>
+  <data name="SettingDockPosition.Text" xml:space="preserve"><value>Positie op scherm</value></data>
+  <data name="SettingDockPositionDesc.Text" xml:space="preserve"><value>Kies een schermrand (of houd Alt ingedrukt om het dock te verslepen)</value></data>
+  <data name="DockPosBottom.Content" xml:space="preserve"><value>Onderaan</value></data>
+  <data name="DockPosTop.Content" xml:space="preserve"><value>Bovenaan</value></data>
+  <data name="DockPosLeft.Content" xml:space="preserve"><value>Links</value></data>
+  <data name="DockPosRight.Content" xml:space="preserve"><value>Rechts</value></data>
+  <data name="SettingDockIconSize.Text" xml:space="preserve"><value>Icoongrootte</value></data>
+  <data name="SettingDockIconSizeDesc.Text" xml:space="preserve"><value>Grootte van de app-iconen in ruststand</value></data>
+  <data name="SettingDockIconSpacing.Text" xml:space="preserve"><value>Afstand tussen iconen</value></data>
+  <data name="SettingDockIconSpacingDesc.Text" xml:space="preserve"><value>Ruimte tussen de iconen in het dock</value></data>
+  <data name="SettingDockCorners.Text" xml:space="preserve"><value>Hoekstijl</value></data>
+  <data name="SettingDockCornersDesc.Text" xml:space="preserve"><value>Afronding van het dock en bijbehorende menu's</value></data>
+  <data name="DockCornersRounded.Content" xml:space="preserve"><value>Afgerond</value></data>
+  <data name="DockCornersSmall.Content" xml:space="preserve"><value>Licht afgerond</value></data>
+  <data name="DockCornersSquare.Content" xml:space="preserve"><value>Recht</value></data>
+  <data name="SettingDockGlassBlur.Text" xml:space="preserve"><value>Vervaging (blur)</value></data>
+  <data name="SettingDockGlassBlurDesc.Text" xml:space="preserve"><value>Sterkte van de achtergrondvervaging achter het dock</value></data>
+  <data name="SettingDockGlassOpacity.Text" xml:space="preserve"><value>Dekking</value></data>
+  <data name="SettingDockGlassOpacityDesc.Text" xml:space="preserve"><value>Ondoorzichtigheid van de glaslaag</value></data>
+  <data name="SettingDockGlassSaturation.Text" xml:space="preserve"><value>Verzadiging</value></data>
+  <data name="SettingDockGlassSaturationDesc.Text" xml:space="preserve"><value>Kleurverzadiging van het licht door het glas</value></data>
+  <data name="SettingDockGlassEdgeLight.Text" xml:space="preserve"><value>Randverlichting</value></data>
+  <data name="SettingDockGlassEdgeLightDesc.Text" xml:space="preserve"><value>Helderheid van de glanzende glasrand</value></data>
+  <data name="TitleStartMenu.Text" xml:space="preserve"><value>Startmenu</value></data>
+  <data name="HeaderStartMenuGeneral.Text" xml:space="preserve"><value>Startmenu van het dock</value></data>
+  <data name="SettingDockStartMenu.Text" xml:space="preserve"><value>Project Valley Startmenu gebruiken</value></data>
+  <data name="SettingDockStartMenuDesc.Text" xml:space="preserve"><value>Open het ingebouwde startmenu via de Start-knop in het dock en de Windows-toets. Wanneer dit uit staat, openen beide het gewone Windows-startmenu.</value></data>
+  <data name="SettingStartMenuShortcutsTitle.Text" xml:space="preserve"><value>Windows-sneltoetsen blijven werken</value></data>
+  <data name="SettingStartMenuShortcutsDesc.Text" xml:space="preserve"><value>Alleen een losse druk op de Windows-toets opent het dock-startmenu. Combinaties zoals Win+E, Win+R, Win+D, Win+Tab en Win+Shift+S blijven gewoon zoals standaard in Windows werken.</value></data>
+  <data name="TitleSearch.Text" xml:space="preserve"><value>Zoeken</value></data>
+  <data name="HeaderSearchGeneral.Text" xml:space="preserve"><value>Snelle zoekbalk</value></data>
+  <data name="HeaderSearchEffects.Text" xml:space="preserve"><value>Visuele effecten</value></data>
+  <data name="SettingSearchEnabled.Text" xml:space="preserve"><value>Snelle zoekbalk inschakelen</value></data>
+  <data name="SettingSearchEnabledDesc.Text" xml:space="preserve"><value>Open een zwevende zoekbalk voor apps, bestanden, instellingen, berekeningen en webzoekopdrachten</value></data>
+  <data name="SettingSearchShortcut.Text" xml:space="preserve"><value>Sneltoets</value></data>
+  <data name="SettingSearchShortcutDesc.Text" xml:space="preserve"><value>Klik op de knop en druk een toetsencombinatie met Ctrl, Alt, Shift of Win (standaard: Alt + Space)</value></data>
+  <data name="ResetSearchShortcutButton.ToolTipService.ToolTip" xml:space="preserve"><value>Standaard herstellen (Alt + Space)</value></data>
+  <data name="SettingSearchEdgeGlow.Text" xml:space="preserve"><value>Randgloed (Copilot-stijl)</value></data>
+  <data name="SettingSearchEdgeGlowDesc.Text" xml:space="preserve"><value>Toon een vloeiende lichtgolf en kleurrijke schermrandgloed in Microsoft Copilot-stijl wanneer de zoekbalk opent</value></data>
 </root>

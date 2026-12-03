@@ -205,7 +205,11 @@ namespace NextValleyDock.Views
             RunningAppsService.Instance.SelfHandle = hWnd;
 
             // Hide from taskbar and Alt-Tab
-            this.AppWindow.IsShownInSwitchers = false;
+            try
+            {
+                this.AppWindow.IsShownInSwitchers = false;
+            }
+            catch { }
 
             var presenter = this.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
             if (presenter != null)

@@ -41,13 +41,14 @@ Unlike other docks that rely on custom blur engines or try to mimic macOS, Proje
 
 * [WinUI 3 (Windows App SDK)](https://learn.microsoft.com/en-us/windows/apps/winui/winui3/)
 * [C# / .NET 10](https://dotnet.microsoft.com/)
+* C++20 / Direct2D / DirectComposition (native dock, search bar, system tray & action center backend in `FluidDock/`)
 * Win32 API (P/Invoke for shell manipulation)
 
 ## 🚀 Getting Started
 
 ### Prerequisites
 * Windows 11
-* Visual Studio 2022 (with "Windows application development" workload installed & .NET 10.0 SDK preview)
+* Visual Studio 2022 (with **"Windows application development"** and **"Desktop development with C++"** x64 build tools) & .NET 10.0 SDK
 
 ### Installation & Build
 1. Clone the repository:
@@ -55,9 +56,8 @@ Unlike other docks that rely on custom blur engines or try to mimic macOS, Proje
    git clone https://github.com/Jani-Aelterman/project-valley.git
    ```
 
-    Open the solution .sln in Visual Studio 2022.
-
-    Build and deploy the project (x64).
+2. Open `NextValleyDock.sln` in Visual Studio 2022 (or run `dotnet build NextValleyDock.sln -p:Platform=x64`).
+   The native C++ backend (`FluidDock/NextValleyFluidDock.exe`) is built automatically during the build.
 
 🛣️ Roadmap
 
@@ -76,6 +76,10 @@ Unlike other docks that rely on custom blur engines or try to mimic macOS, Proje
 🤝 Contributing
 
 Contributions, issues, and feature requests are highly welcome! Since this project touches deep Win32 APIs and WinUI 3 limits, any help from fellow Windows developers is appreciated.
-📝 License
+## 🙏 Credits & Third-Party Licenses
 
-Distributed under the MIT License. See LICENSE for more information.
+* **[FluidWin](https://github.com/clooudfn/FluidWin)** by Clooudy — Portions of the native C++ backend in `FluidDock/` (dock, launcher, search bar, edge glow, and glass rendering) are derived from FluidWin, licensed under the **MIT License** (see [FluidDock/LICENSE](FluidDock/LICENSE)).
+
+## 📝 License
+
+Distributed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for more information.

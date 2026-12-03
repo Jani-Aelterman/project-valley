@@ -13,26 +13,29 @@
     IsResizable="False">
 
     <Grid x:Name="ThemeRoot" Background="Transparent" Padding="0">
-        <Border CornerRadius="8" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="8">
-            <StackPanel>
-                <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+        <Border x:Name="BackgroundBorder" CornerRadius="12" Background="Transparent" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="8">
+            <Grid>
+                <ScrollViewer MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{x:Bind TrayIcons}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <VariableSizedWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="4" ItemHeight="40" ItemWidth="40"/>
+                                <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="6" HorizontalAlignment="Left"/>
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="helpers:TrayIconData">
-                                <Button Width="36" Height="36" Margin="2" Background="Transparent" BorderThickness="0" Padding="4" ToolTipService.ToolTip="{x:Bind ToolTip}">
-                                    <Image Source="{x:Bind Icon, Mode=OneWay}" Stretch="Uniform" Width="20" Height="20" />
+                                <Button Width="40" Height="40" Margin="2" Background="Transparent" BorderThickness="0" Padding="4" CornerRadius="6" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                    <Grid>
+                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Stretch="Uniform" Width="22" Height="22" VerticalAlignment="Center" HorizontalAlignment="Center" 
+                                               Visibility="{x:Bind helpers:Converters.IsNotNullToVisibility(Icon), Mode=OneWay}"/>
+                                        <SymbolIcon Symbol="Placeholder" Visibility="{x:Bind helpers:Converters.IsNullToVisibility(Icon), Mode=OneWay}" />
+                                    </Grid>
                                 </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
-                
-            </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </winuiex:WindowEx>

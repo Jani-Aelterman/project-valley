@@ -77,10 +77,12 @@
   <data name="MenuUnpinFromTaskbar.Text" xml:space="preserve"><value>Unpin from Taskbar</value></data>
   <data name="StartButton.ToolTipService.ToolTip" xml:space="preserve"><value>Start</value></data>
   
-  <data name="SettingsWindow.Title" xml:space="preserve"><value>Next Valley &#x2014; Settings</value></data>
+  <data name="SettingsWindow.Title" xml:space="preserve"><value>Project Valley &#x2014; Settings</value></data>
   <data name="NavGeneral.Content" xml:space="preserve"><value>General</value></data>
   <data name="NavPanel.Content" xml:space="preserve"><value>Panel</value></data>
   <data name="NavDock.Content" xml:space="preserve"><value>Dock</value></data>
+  <data name="NavStartMenu.Content" xml:space="preserve"><value>Start Menu</value></data>
+  <data name="NavSearch.Content" xml:space="preserve"><value>Search</value></data>
   <data name="NavDynamicDock.Content" xml:space="preserve"><value>Dynamic Dock</value></data>
   <data name="TitleGeneral.Text" xml:space="preserve"><value>General</value></data>
   <data name="HeaderSystem.Text" xml:space="preserve"><value>System</value></data>
@@ -120,7 +122,7 @@
   <data name="TitleDynamicDock.Text" xml:space="preserve"><value>Dynamic Dock</value></data>
   <data name="DynamicDockDesc1.Text" xml:space="preserve"><value>Advanced features like auto-expanding app groups and system tray</value></data>
   <data name="DynamicDockDesc2.Text" xml:space="preserve"><value>Coming soon in a future version</value></data>
-  <data name="MainWindow.Title" xml:space="preserve"><value>Next Valley Panel</value></data>
+  <data name="MainWindow.Title" xml:space="preserve"><value>Project Valley Panel</value></data>
   <data name="MenuExit.Text" xml:space="preserve"><value>Exit Project Valley</value></data>
   <data name="TooltipWeather.ToolTipService.ToolTip" xml:space="preserve"><value>Weather</value></data>
   <data name="SearchBox.PlaceholderText" xml:space="preserve"><value>Type here to search...</value></data>
@@ -145,7 +147,59 @@
   <data name="ThemeDark.Content" xml:space="preserve"><value>Dark</value></data>
   <data name="HeaderFlyouts.Text" xml:space="preserve"><value>Flyouts</value></data>
   <data name="SettingUseCustomTrayMenu.Text" xml:space="preserve"><value>Use custom System Tray</value></data>
-  <data name="SettingUseCustomTrayMenuDesc.Text" xml:space="preserve"><value>Use the Next Valley tray instead of the Windows tray</value></data>
+  <data name="SettingUseCustomTrayMenuDesc.Text" xml:space="preserve"><value>Use the Project Valley tray instead of the Windows tray</value></data>
   <data name="SettingUseCustomActionCenter.Text" xml:space="preserve"><value>Use custom Action Center</value></data>
-  <data name="SettingUseCustomActionCenterDesc.Text" xml:space="preserve"><value>Use the Next Valley action center instead of the Windows action center</value></data>
+  <data name="SettingUseCustomActionCenterDesc.Text" xml:space="preserve"><value>Use the Project Valley action center instead of the Windows action center</value></data>
+  <data name="SettingUseNativeActionCenter.Text" xml:space="preserve"><value>Use C++ Action Center (faster)</value></data>
+  <data name="SettingUseNativeActionCenterDesc.Text" xml:space="preserve"><value>Use the lightweight native C++ action center matching the dock glass style. Turn off to use the legacy WinUI 3 action center.</value></data>
+  <data name="HeaderDockBehavior.Text" xml:space="preserve"><value>Behavior</value></data>
+  <data name="HeaderDockLayout.Text" xml:space="preserve"><value>Position &amp; Size</value></data>
+  <data name="HeaderDockGlass.Text" xml:space="preserve"><value>Glass Appearance</value></data>
+  <data name="SettingDockAutoHide.Text" xml:space="preserve"><value>Auto-hide dock</value></data>
+  <data name="SettingDockAutoHideDesc.Text" xml:space="preserve"><value>Automatically hide the dock under maximized or overlapping windows</value></data>
+  <data name="SettingDockReserveSpace.Text" xml:space="preserve"><value>Reserve screen space</value></data>
+  <data name="SettingDockReserveSpaceDesc.Text" xml:space="preserve"><value>Keep maximized windows from going behind the dock</value></data>
+  <data name="SettingDockPreviews.Text" xml:space="preserve"><value>Live window previews</value></data>
+  <data name="SettingDockPreviewsDesc.Text" xml:space="preserve"><value>Show live window thumbnails when hovering over app icons</value></data>
+  <data name="SettingDockMultiMonitor.Text" xml:space="preserve"><value>Follow mouse across monitors</value></data>
+  <data name="SettingDockMultiMonitorDesc.Text" xml:space="preserve"><value>Move the dock to whichever screen edge you move the mouse to</value></data>
+  <data name="SettingDockPosition.Text" xml:space="preserve"><value>Screen position</value></data>
+  <data name="SettingDockPositionDesc.Text" xml:space="preserve"><value>Choose a screen edge (or hold Alt and drag the dock to another edge)</value></data>
+  <data name="DockPosBottom.Content" xml:space="preserve"><value>Bottom</value></data>
+  <data name="DockPosTop.Content" xml:space="preserve"><value>Top</value></data>
+  <data name="DockPosLeft.Content" xml:space="preserve"><value>Left</value></data>
+  <data name="DockPosRight.Content" xml:space="preserve"><value>Right</value></data>
+  <data name="SettingDockIconSize.Text" xml:space="preserve"><value>Icon size</value></data>
+  <data name="SettingDockIconSizeDesc.Text" xml:space="preserve"><value>Resting size of app icons on the dock</value></data>
+  <data name="SettingDockIconSpacing.Text" xml:space="preserve"><value>Icon spacing</value></data>
+  <data name="SettingDockIconSpacingDesc.Text" xml:space="preserve"><value>Space between icons on the dock</value></data>
+  <data name="SettingDockCorners.Text" xml:space="preserve"><value>Corner style</value></data>
+  <data name="SettingDockCornersDesc.Text" xml:space="preserve"><value>Corner roundness of the dock and its menus</value></data>
+  <data name="DockCornersRounded.Content" xml:space="preserve"><value>Rounded</value></data>
+  <data name="DockCornersSmall.Content" xml:space="preserve"><value>Slightly rounded</value></data>
+  <data name="DockCornersSquare.Content" xml:space="preserve"><value>Square</value></data>
+  <data name="SettingDockGlassBlur.Text" xml:space="preserve"><value>Blur</value></data>
+  <data name="SettingDockGlassBlurDesc.Text" xml:space="preserve"><value>Backdrop blur intensity behind the dock</value></data>
+  <data name="SettingDockGlassOpacity.Text" xml:space="preserve"><value>Opacity</value></data>
+  <data name="SettingDockGlassOpacityDesc.Text" xml:space="preserve"><value>Opacity of the glass tint layer</value></data>
+  <data name="SettingDockGlassSaturation.Text" xml:space="preserve"><value>Saturation</value></data>
+  <data name="SettingDockGlassSaturationDesc.Text" xml:space="preserve"><value>Color saturation passing through the dock glass</value></data>
+  <data name="SettingDockGlassEdgeLight.Text" xml:space="preserve"><value>Edge light</value></data>
+  <data name="SettingDockGlassEdgeLightDesc.Text" xml:space="preserve"><value>Brightness of the glass edge specular highlight</value></data>
+  <data name="TitleStartMenu.Text" xml:space="preserve"><value>Start Menu</value></data>
+  <data name="HeaderStartMenuGeneral.Text" xml:space="preserve"><value>Dock Start Menu</value></data>
+  <data name="SettingDockStartMenu.Text" xml:space="preserve"><value>Use Project Valley Start Menu</value></data>
+  <data name="SettingDockStartMenuDesc.Text" xml:space="preserve"><value>Open the dock's built-in Start Menu from the dock Start button and the Windows key. When turned off, both open the standard Windows Start Menu.</value></data>
+  <data name="SettingStartMenuShortcutsTitle.Text" xml:space="preserve"><value>Windows shortcuts keep working</value></data>
+  <data name="SettingStartMenuShortcutsDesc.Text" xml:space="preserve"><value>Only a standalone press of the Windows key opens the dock Start Menu. Shortcuts like Win+E, Win+R, Win+D, Win+Tab, and Win+Shift+S continue working normally.</value></data>
+  <data name="TitleSearch.Text" xml:space="preserve"><value>Search</value></data>
+  <data name="HeaderSearchGeneral.Text" xml:space="preserve"><value>Quick Search Bar</value></data>
+  <data name="HeaderSearchEffects.Text" xml:space="preserve"><value>Visual Effects</value></data>
+  <data name="SettingSearchEnabled.Text" xml:space="preserve"><value>Enable quick search bar</value></data>
+  <data name="SettingSearchEnabledDesc.Text" xml:space="preserve"><value>Open a floating search bar for apps, files, settings, calculations, and web searches</value></data>
+  <data name="SettingSearchShortcut.Text" xml:space="preserve"><value>Shortcut</value></data>
+  <data name="SettingSearchShortcutDesc.Text" xml:space="preserve"><value>Click the button and press a key combination with Ctrl, Alt, Shift, or Win (default: Alt + Space)</value></data>
+  <data name="ResetSearchShortcutButton.ToolTipService.ToolTip" xml:space="preserve"><value>Reset to default (Alt + Space)</value></data>
+  <data name="SettingSearchEdgeGlow.Text" xml:space="preserve"><value>Screen edge glow (Copilot style)</value></data>
+  <data name="SettingSearchEdgeGlowDesc.Text" xml:space="preserve"><value>Show a fluid light wave and luminous Microsoft Copilot-style edge glow around the screen when opening search</value></data>
 </root>
