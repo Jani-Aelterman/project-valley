@@ -112,6 +112,7 @@ inline const wchar_t* olandese(const wchar_t* en) {
         {L"Sign out", L"Afmelden"},
         {L"Start", L"Start"},
         {L"App", L"App"},
+        {L"System sounds", L"Systeemgeluiden"},
         {L"Settings", L"Instellingen"},
         {L"Project Valley settings", L"Project Valley-instellingen"},
         {L"Search apps, files, settings…", L"Zoek apps, bestanden, instellingen…"},

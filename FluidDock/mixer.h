@@ -40,7 +40,10 @@ class Mixer {
 public:
     std::vector<Uscita> uscite;   // la predefinita per prima; le altre solo se ci suona qualcosa
 
-    ~Mixer() { libera(); }
+    ~Mixer() {
+        libera();
+        if (en) { en->Release(); en = nullptr; }
+    }
 
     void leggi() {
         libera();

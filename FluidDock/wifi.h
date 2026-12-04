@@ -36,6 +36,9 @@ struct Rete {
     bool profilo = false;       // Windows la conosce gia' (password salvata): ci si collega con un clic
     bool connessa = false;
     std::wstring nomeProfilo;
+    DOT11_AUTH_ALGORITHM auth = DOT11_AUTH_ALGO_RSNA_PSK;
+    DOT11_CIPHER_ALGORITHM cipher = DOT11_CIPHER_ALGO_CCMP;
+    bool enterprise = false;
 };
 
 enum Stato { S_AVVIO, S_NESSUNA, S_SPENTO, S_PERMESSO, S_PRONTA, S_ERRORE };
@@ -80,6 +83,35 @@ inline std::wstring profiloAperto(const std::string& ssid) {
            L"<useOneX>false</useOneX></authEncryption></security></MSM></WLANProfile>";
 }
 
+// Persistent profile XML for password-protected personal networks (WPA3-SAE / WPA2-PSK / WPA-PSK)
+inline std::wstring profiloProtetto(const std::string& ssid, const std::wstring& nome,
+                                    DOT11_AUTH_ALGORITHM auth, DOT11_CIPHER_ALGORITHM cipher,
+                                    const std::wstring& password, bool autoConnect,
+                                    std::wstring& outProfileName, bool forceWpa2 = false) {
+    std::wstring hex;
+    for (unsigned char c : ssid) { wchar_t b[4]; swprintf(b, 4, L"%02X", c); hex += b; }
+    std::wstring cleanName;
+    for (wchar_t c : nome) { if (c >= 32 && c != L'<' && c != L'>' && c != L'"' && c != L'/' && c != L'\\') cleanName += c; }
+    if (cleanName.empty()) cleanName = L"WiFi-" + hex;
+    outProfileName = cleanName;
+
+    const bool isWpa3 = !forceWpa2 && (auth == (DOT11_AUTH_ALGORITHM)9 /* DOT11_AUTH_ALGO_WPA3_SAE */);
+    const bool isWpa1 = !isWpa3 && (auth == DOT11_AUTH_ALGO_WPA_PSK);
+    const wchar_t* authStr = isWpa3 ? L"WPA3SAE" : (isWpa1 ? L"WPAPSK" : L"WPA2PSK");
+    const wchar_t* encStr = (!isWpa3 && !forceWpa2 && cipher == DOT11_CIPHER_ALGO_TKIP) ? L"TKIP" : L"AES";
+    const wchar_t* modeStr = autoConnect ? L"auto" : L"manual";
+
+    return L"<?xml version=\"1.0\"?>\r\n"
+           L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+           L"<name>" + xml(outProfileName) + L"</name>"
+           L"<SSIDConfig><SSID><hex>" + hex + L"</hex></SSID></SSIDConfig>"
+           L"<connectionType>ESS</connectionType><connectionMode>" + std::wstring(modeStr) + L"</connectionMode>"
+           L"<MSM><security><authEncryption><authentication>" + std::wstring(authStr) + L"</authentication>"
+           L"<encryption>" + std::wstring(encStr) + L"</encryption><useOneX>false</useOneX></authEncryption>"
+           L"<sharedKey><keyType>passPhrase</keyType><protected>false</protected>"
+           L"<keyMaterial>" + xml(password) + L"</keyMaterial></sharedKey></security></MSM></WLANProfile>";
+}
+
 // Unisce le voci di WlanGetAvailableNetworkList (una per profilo, piu' una senza profilo per la stessa rete) in una
 // riga per nome: collegata o con profilo prima, segnale migliore. Le reti nascoste (senza nome) non si mostrano.
 // Ordine: collegata, poi con profilo, poi per segnale
@@ -91,7 +123,11 @@ inline std::vector<Rete> unisci(const std::vector<Rete>& voci) {
         if (it == r.end()) { r.push_back(v); continue; }
         it->segnale = std::max(it->segnale, v.segnale);
         it->connessa = it->connessa || v.connessa;
-        if (v.profilo && !it->profilo) { it->profilo = true; it->nomeProfilo = v.nomeProfilo; }
+        if (v.profilo && !it->profilo) {
+            it->profilo = true; it->nomeProfilo = v.nomeProfilo;
+            it->auth = v.auth; it->cipher = v.cipher; it->enterprise = v.enterprise;
+            it->protetta = v.protetta; it->aperta = v.aperta;
+        }
         if (v.connessa && v.profilo) it->nomeProfilo = v.nomeProfilo;   // (il profilo in uso)
     }
     std::stable_sort(r.begin(), r.end(), [](const Rete& a, const Rete& b) {
@@ -132,9 +168,29 @@ public:
     }
 
     void cerca() { chiedi(C_CERCA, ""); }
+    void leggiSubito() { chiedi(C_LEGGI, ""); }
     // salvata: come la mostrava il pannello al clic (rete con profilo); il lavoro collega solo se e' ancora cosi'
     void collega(const std::string& ssid, bool salvata) { chiedi(salvata ? C_COLLEGA : C_COLLEGA_APERTA, ssid); }
+    void collegaConPassword(const std::string& ssid, const std::wstring& password, bool autoConnect) {
+        EnterCriticalSection(&cs);
+        cmdPassword = password;
+        cmdAutoConnect = autoConnect;
+        LeaveCriticalSection(&cs);
+        chiedi(C_COLLEGA_PASS, ssid);
+    }
+    void dimentica(const std::wstring& nomeProfilo) {
+        EnterCriticalSection(&cs);
+        cmdProfileName = nomeProfilo;
+        LeaveCriticalSection(&cs);
+        chiedi(C_DIMENTICA, "");
+    }
     void scollega() { chiedi(C_SCOLLEGA, ""); }
+    void setNotify(HWND h, UINT msg) {
+        EnterCriticalSection(&cs);
+        notifyHwnd = h;
+        notifyMsg = msg;
+        LeaveCriticalSection(&cs);
+    }
 
     // ultima copia: reti, stato, esito dell'ultimo collegamento e la sua rete, ricerca in corso
     std::vector<Rete> reti(int& stato, int& esito, std::string& esitoDi, bool& cercando) {
@@ -145,7 +201,7 @@ public:
     }
 
 private:
-    enum Comando { C_NIENTE, C_CERCA, C_COLLEGA, C_SCOLLEGA, C_COLLEGA_APERTA };
+    enum Comando { C_NIENTE, C_CERCA, C_LEGGI, C_COLLEGA, C_SCOLLEGA, C_COLLEGA_APERTA, C_COLLEGA_PASS, C_DIMENTICA };
     HANDLE thread = nullptr, fermo = nullptr, comando = nullptr;
     CRITICAL_SECTION cs{};
     // protetti da cs
@@ -156,6 +212,11 @@ private:
     bool cercandoP = false;
     int cmd = C_NIENTE;
     std::string cmdSsid;
+    std::wstring cmdPassword;
+    bool cmdAutoConnect = true;
+    std::wstring cmdProfileName;
+    HWND notifyHwnd = nullptr;
+    UINT notifyMsg = 0;
     // notifiche di Windows (dal suo thread): si sveglia il thread di lavoro
     HANDLE notifica = nullptr;
     std::atomic<int> ultimaNotifica{0};
@@ -164,8 +225,8 @@ private:
         EnterCriticalSection(&cs);
         // (un comando in attesa si sostituisce: conta l'ultimo clic; una scansione non cancella un collegamento o uno
         // scollegamento in attesa: prima "Scollega" si perdeva se scadeva la scansione automatica, R20261121-001738-S9)
-        if (!(c == C_CERCA && cmd != C_NIENTE && cmd != C_CERCA)) { cmd = c; cmdSsid = s; }
-        if (c == C_COLLEGA || c == C_COLLEGA_APERTA) { esitoP = E_IN_CORSO; esitoSsid = s; }
+        if (!((c == C_CERCA || c == C_LEGGI) && cmd != C_NIENTE && cmd != C_CERCA && cmd != C_LEGGI)) { cmd = c; cmdSsid = s; }
+        if (c == C_COLLEGA || c == C_COLLEGA_APERTA || c == C_COLLEGA_PASS) { esitoP = E_IN_CORSO; esitoSsid = s; }
         LeaveCriticalSection(&cs);
         if (comando) SetEvent(comando);
         pronto = true;
@@ -176,8 +237,11 @@ private:
         if (r) elenco = *r;
         if (esito >= 0) esitoP = esito;
         if (tocca) cercandoP = cercando;
+        HWND nh = notifyHwnd;
+        UINT nm = notifyMsg;
         LeaveCriticalSection(&cs);
         pronto = true;
+        if (nh && nm && IsWindow(nh)) PostMessageW(nh, nm, 0, 0);
     }
 
     // funzioni di wlanapi.dll, caricata nel thread
@@ -192,6 +256,8 @@ private:
         decltype(&WlanDisconnect) scollega = nullptr;
         decltype(&WlanRegisterNotification) notifiche = nullptr;
         decltype(&WlanFreeMemory) libera = nullptr;
+        decltype(&WlanSetProfile) impostaProfilo = nullptr;
+        decltype(&WlanDeleteProfile) eliminaProfilo = nullptr;
         bool carica() {
             dll = LoadLibraryExW(L"wlanapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!dll) return false;
@@ -199,6 +265,8 @@ private:
             const bool ok = f(apri, "WlanOpenHandle") && f(chiudi, "WlanCloseHandle") && f(interfacce, "WlanEnumInterfaces") &&
                    f(scansione, "WlanScan") && f(elenco, "WlanGetAvailableNetworkList") && f(collega, "WlanConnect") &&
                    f(scollega, "WlanDisconnect") && f(notifiche, "WlanRegisterNotification") && f(libera, "WlanFreeMemory");
+            f(impostaProfilo, "WlanSetProfile");
+            f(eliminaProfilo, "WlanDeleteProfile");
             // tabella incompleta: via tutto, cosi' il giro dopo non la scambia per caricata (dll valorizzata) e non
             // chiama un puntatore nullo (R20261121-001738-S10)
             if (!ok) { FreeLibrary(dll); *this = Api{}; }
@@ -214,17 +282,23 @@ private:
         // collegamenti che fa da se' (ritorno automatico a un'altra rete): uno di quelli che fallisce non deve scrivere
         // "Collegamento non riuscito" sulla rete scelta. Deciso qui (thread delle notifiche, sotto cs): nel thread di
         // lavoro piu' avvisi di fila si riducono all'ultimo codice
+        HWND nh = nullptr;
+        UINT nm = 0;
         if ((d->NotificationCode == wlan_notification_acm_connection_complete || d->NotificationCode == wlan_notification_acm_connection_attempt_fail) &&
             d->pData && d->dwDataSize >= sizeof(WLAN_CONNECTION_NOTIFICATION_DATA)) {
             const auto* c = (const WLAN_CONNECTION_NOTIFICATION_DATA*)d->pData;
             const std::string s((const char*)c->dot11Ssid.ucSSID, std::min<ULONG>(c->dot11Ssid.uSSIDLength, DOT11_SSID_MAX_LENGTH));
             EnterCriticalSection(&me->cs);
             // (e della SUA scheda: con due schede Wi-Fi sulla stessa rete l'altra poteva chiudere l'attesa, S8)
-            if (me->esitoP == E_IN_CORSO && s == me->esitoSsid && (!me->esitoSchedaOk || IsEqualGUID(d->InterfaceGuid, me->esitoScheda)))
+            if (me->esitoP == E_IN_CORSO && s == me->esitoSsid && (!me->esitoSchedaOk || IsEqualGUID(d->InterfaceGuid, me->esitoScheda))) {
                 me->esitoP = d->NotificationCode == wlan_notification_acm_connection_complete && c->wlanReasonCode == WLAN_REASON_CODE_SUCCESS ? E_FATTO : E_FALLITO;
+                nh = me->notifyHwnd;
+                nm = me->notifyMsg;
+            }
             LeaveCriticalSection(&me->cs);
         }
         SetEvent(me->notifica);
+        if (nh && nm && IsWindow(nh)) PostMessageW(nh, nm, 0, 0);
     }
 
     // Errori che vogliono dire "sessione col servizio WLAN non piu' valida" (servizio fermato o riavviato): la maniglia
@@ -251,6 +325,9 @@ private:
             r.segnale = (int)std::min<ULONG>(n.wlanSignalQuality, 100);
             r.protetta = n.bSecurityEnabled != FALSE;
             r.aperta = !r.protetta && n.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_80211_OPEN && n.dot11DefaultCipherAlgorithm == DOT11_CIPHER_ALGO_NONE;
+            r.auth = n.dot11DefaultAuthAlgorithm;
+            r.cipher = n.dot11DefaultCipherAlgorithm;
+            r.enterprise = r.protetta && (r.auth != DOT11_AUTH_ALGO_RSNA_PSK && r.auth != DOT11_AUTH_ALGO_WPA_PSK && r.auth != (DOT11_AUTH_ALGORITHM)9);
             r.profilo = (n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0 && n.strProfileName[0];
             if (r.profilo) r.nomeProfilo = n.strProfileName;
             r.connessa = (n.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
@@ -308,6 +385,9 @@ private:
             // comando
             EnterCriticalSection(&me->cs);
             const int c = me->cmd; const std::string s = me->cmdSsid; me->cmd = C_NIENTE;
+            std::wstring pass = std::move(me->cmdPassword); me->cmdPassword.clear();
+            const bool autoConn = me->cmdAutoConnect;
+            const std::wstring profDel = std::move(me->cmdProfileName); me->cmdProfileName.clear();
             LeaveCriticalSection(&me->cs);
             if (h && interfaccia) {
                 if (c == C_CERCA) {
@@ -316,6 +396,42 @@ private:
                     else if (sessioneRotta(es)) chiudiSessione();
                 }
                 else if (c == C_SCOLLEGA) { if (sessioneRotta(a.scollega(h, &g, nullptr))) chiudiSessione(); }
+                else if (c == C_DIMENTICA) {
+                    if (a.eliminaProfilo && !profDel.empty()) {
+                        const DWORD ed = a.eliminaProfilo(h, &g, profDel.c_str(), nullptr);
+                        if (sessioneRotta(ed)) chiudiSessione();
+                    }
+                }
+                else if (c == C_COLLEGA_PASS) {
+                    auto it = std::find_if(ultime.begin(), ultime.end(), [&](const Rete& r) { return r.ssid == s; });
+                    DWORD e = ERROR_NOT_FOUND;
+                    if (it != ultime.end() && a.impostaProfilo) {
+                        std::wstring profName;
+                        std::wstring xmlP = profiloProtetto(s, it->nome, it->auth, it->cipher, pass, autoConn, profName, false);
+                        DWORD reason = 0;
+                        e = a.impostaProfilo(h, &g, 0, xmlP.c_str(), nullptr, TRUE, nullptr, &reason);
+                        if (!xmlP.empty()) SecureZeroMemory(xmlP.data(), xmlP.size() * sizeof(wchar_t));
+                        if (e != ERROR_SUCCESS && it->auth == (DOT11_AUTH_ALGORITHM)9) {
+                            xmlP = profiloProtetto(s, it->nome, it->auth, it->cipher, pass, autoConn, profName, true);
+                            e = a.impostaProfilo(h, &g, 0, xmlP.c_str(), nullptr, TRUE, nullptr, &reason);
+                            if (!xmlP.empty()) SecureZeroMemory(xmlP.data(), xmlP.size() * sizeof(wchar_t));
+                        }
+                        if (e == ERROR_SUCCESS) {
+                            WLAN_CONNECTION_PARAMETERS cp{};
+                            DOT11_SSID ss{}; ss.uSSIDLength = (ULONG)std::min<size_t>(s.size(), DOT11_SSID_MAX_LENGTH); memcpy(ss.ucSSID, s.data(), ss.uSSIDLength);
+                            cp.wlanConnectionMode = wlan_connection_mode_profile;
+                            cp.strProfile = profName.c_str();
+                            cp.pDot11Ssid = &ss;
+                            cp.dot11BssType = dot11_BSS_type_infrastructure;
+                            EnterCriticalSection(&me->cs); me->esitoScheda = g; me->esitoSchedaOk = true; LeaveCriticalSection(&me->cs);
+                            e = a.collega(h, &g, &cp, nullptr);
+                        }
+                    }
+                    if (!pass.empty()) SecureZeroMemory(pass.data(), pass.size() * sizeof(wchar_t));
+                    if (e != ERROR_SUCCESS) { me->pubblica(S_PRONTA, nullptr, E_FALLITO, false, false); collegaT = 0; }
+                    else collegaT = GetTickCount64();
+                    if (sessioneRotta(e)) chiudiSessione();
+                }
                 else if (c == C_COLLEGA || c == C_COLLEGA_APERTA) {
                     // la rete com'era nel pannello al clic: salvata col suo profilo, o aperta. Se intanto e' cambiata
                     // (la scansione vede ormai solo una rete aperta con lo stesso nome) non si collega: prima una riga
@@ -339,7 +455,10 @@ private:
                     else collegaT = GetTickCount64();
                     if (sessioneRotta(e)) chiudiSessione();
                 }
-            } else if (c == C_COLLEGA || c == C_COLLEGA_APERTA) me->pubblica(S_NESSUNA, nullptr, E_FALLITO);
+            } else if (c == C_COLLEGA || c == C_COLLEGA_APERTA || c == C_COLLEGA_PASS) {
+                if (!pass.empty()) SecureZeroMemory(pass.data(), pass.size() * sizeof(wchar_t));
+                me->pubblica(S_NESSUNA, nullptr, E_FALLITO);
+            }
             // elenco: subito dopo un comando, alla fine di una scansione (notifica o 4 s), a ogni notifica
             if (h && interfaccia) {
                 const int n = me->ultimaNotifica.exchange(0);

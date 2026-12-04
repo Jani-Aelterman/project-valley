@@ -44,7 +44,16 @@ inline D2D1_COLOR_F surfaceTint(bool dark) {
 }
 
 inline D2D1_COLOR_F accentColor(bool dark) {
-    // Read user's Windows accent color (ABGR in DWM\AccentColor); brighten slightly in dark mode like WinUI 3 AccentFillColorDefaultBrush
+    // Prefer Windows 11 Explorer AccentPalette (index 1 = SystemAccentColorLight2 in dark mode, index 4 = Dark1 in light mode)
+    BYTE pal[32]{};
+    DWORD palSz = sizeof(pal);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                     L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &palSz) == ERROR_SUCCESS && palSz >= 20) {
+        const int idx = dark ? 1 : 4;
+        return D2D1::ColorF(pal[idx * 4 + 0] / 255.0f, pal[idx * 4 + 1] / 255.0f, pal[idx * 4 + 2] / 255.0f, 1.0f);
+    }
+
+    // Fallback: DWM AccentColor (ABGR) or DwmGetColorizationColor
     DWORD abgr = 0, sz = sizeof(abgr);
     float r = 0.0f, g = 0.471f, b = 0.831f;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor",
@@ -61,7 +70,6 @@ inline D2D1_COLOR_F accentColor(bool dark) {
         }
     }
     if (dark) {
-        // Lighten gently for WinUI 3 Dark Mode readability (SystemAccentColorLight2 feel)
         r = r + (1.0f - r) * 0.22f;
         g = g + (1.0f - g) * 0.22f;
         b = b + (1.0f - b) * 0.22f;

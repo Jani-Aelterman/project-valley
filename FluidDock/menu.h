@@ -328,7 +328,10 @@ private:
         if (pulsanti) { largo = std::max(largo, (pulsanti * (LATO_PULSANTE + 4) + 12) * dpi); }
         conFreccia = std::any_of(voci.begin(), voci.end(), [](const Voce& v) { return v.extra; });
         conSimboli = std::any_of(voci.begin(), voci.end(), [](const Voce& v) { return v.simbolo != 0 || v.glifo != 0 || v.pixel || v.spuntata; });
-        if (conSimboli) largo += 12 * dpi;
+        const bool conSpuntaDestra = std::any_of(voci.begin(), voci.end(), [](const Voce& v) {
+            return v.spuntata && (v.simbolo != 0 || v.glifo != 0 || v.pixel != nullptr);
+        });
+        if (conSimboli) largo += (conSpuntaDestra ? 26 : 12) * dpi;
         W = (int)std::ceil(std::min(largo, 420 * dpi));
         // Nilesoft Shell Modern layout: border.padding = {0,4,0,4}, back.margin = {4,0,4,0}
         {
@@ -468,6 +471,30 @@ private:
         const D2D1_COLOR_F hoverBg = scuro ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.063f) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.045f);   // 0x10FFFFFF / subtle dark
         const D2D1_COLOR_F pressBg = scuro ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.040f) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.028f);
         const D2D1_COLOR_F sepCol = scuro ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.082f) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.082f);    // 0x15FFFFFF / 0x15000000
+        const D2D1_COLOR_F selBg = scuro ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.055f) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.045f);
+        D2D1_COLOR_F accentCol = scuro ? D2D1::ColorF(0.376f, 0.804f, 1.0f, 1.0f) : D2D1::ColorF(0.0f, 0.404f, 0.753f, 1.0f);
+        {
+            BYTE pal[32]{};
+            DWORD palSz = sizeof(pal);
+            if (RegGetValueW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                             L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &palSz) == ERROR_SUCCESS && palSz >= 20) {
+                const int idx = scuro ? 1 : 4;
+                accentCol = D2D1::ColorF(pal[idx * 4 + 0] / 255.0f, pal[idx * 4 + 1] / 255.0f, pal[idx * 4 + 2] / 255.0f, 1.0f);
+            } else {
+                DWORD argb = 0; BOOL op = FALSE;
+                if (SUCCEEDED(DwmGetColorizationColor(&argb, &op))) {
+                    float ar = ((argb >> 16) & 0xFF) / 255.0f;
+                    float ag = ((argb >> 8) & 0xFF) / 255.0f;
+                    float ab = (argb & 0xFF) / 255.0f;
+                    if (scuro) {
+                        ar = std::min(1.0f, ar + (1.0f - ar) * 0.35f);
+                        ag = std::min(1.0f, ag + (1.0f - ag) * 0.35f);
+                        ab = std::min(1.0f, ab + (1.0f - ab) * 0.35f);
+                    }
+                    accentCol = D2D1::ColorF(ar, ag, ab, 1.0f);
+                }
+            }
+        }
         const float itemRadius = 4.0f * dpi; // Nilesoft Modern back.radius = 4
         if (conFreccia) {
             const D2D1_RECT_F r = {rettFreccia.left, rettFreccia.top - scorri, rettFreccia.right, rettFreccia.bottom - scorri};
@@ -504,27 +531,39 @@ private:
                 rt->DrawLine({0.0f, cy}, {(float)W, cy}, pen, 1.0f);
                 continue;
             }
-            // Nilesoft Modern item hover highlight (4px radius)
+            // Nilesoft Modern item hover highlight (4px radius) + WinUI 3 active selection pill
             const bool evid = i == sopra || (i == aperto && (sopra < 0 || sopra == aperto));
             const bool pr = i == premuto && i == sopra;
             if (evid) {
                 pen->SetColor(pr ? pressBg : hoverBg);
                 rt->FillRoundedRectangle({r, itemRadius, itemRadius}, pen);
+            } else if (v.spuntata && !v.titolo) {
+                pen->SetColor(selBg);
+                rt->FillRoundedRectangle({r, itemRadius, itemRadius}, pen);
+            }
+            if (v.spuntata && !v.titolo) {
+                const float cy = (r.top + r.bottom) * 0.5f;
+                const float pillH = 14.0f * dpi;
+                const float pillW = 3.0f * dpi;
+                pen->SetColor(accentCol);
+                rt->FillRoundedRectangle({{r.left + 1.5f * dpi, cy - pillH * 0.5f, r.left + 1.5f * dpi + pillW, cy + pillH * 0.5f}, 1.5f * dpi, 1.5f * dpi}, pen);
             }
             D2D1_COLOR_F c = v.titolo ? inkSec : ink;
             if (v.disattivata && !v.titolo) c.a *= 0.50f; // Nilesoft Modern disabled: 0x80
             pen->SetColor(c);
+            const bool haIconaSinistra = !v.titolo && (v.glifo != 0 || v.simbolo != 0 || v.pixel != nullptr);
             // Nilesoft Modern padding.left = 10, image.size = 16, image.gap = 10 -> text at +36px
-            const D2D1_RECT_F rtxt = {r.left + (conSimboli ? 36 : 10) * dpi, r.top, r.right - 22 * dpi, r.bottom};
+            const float rightReserve = (v.sotto || (v.spuntata && haIconaSinistra)) ? 28.0f * dpi : 14.0f * dpi;
+            const D2D1_RECT_F rtxt = {r.left + (conSimboli ? 36 : 10) * dpi, r.top, r.right - rightReserve, r.bottom};
             if (v.glifo && !v.titolo && fmtIcona) {
-                D2D1_COLOR_F ci = inkIcon;
+                D2D1_COLOR_F ci = (v.spuntata && !v.disattivata) ? accentCol : inkIcon;
                 if (v.disattivata) ci.a *= 0.50f;
                 pen->SetColor(ci);
                 const wchar_t gs[2] = {v.glifo, 0};
                 rt->DrawText(gs, 1, fmtIcona, {r.left + 8 * dpi, r.top, r.left + 28 * dpi, r.bottom}, pen);
                 pen->SetColor(c);
             } else if (v.simbolo && !v.titolo) {
-                D2D1_COLOR_F ci = inkIcon;
+                D2D1_COLOR_F ci = (v.spuntata && !v.disattivata) ? accentCol : inkIcon;
                 if (v.disattivata) ci.a *= 0.50f;
                 pen->SetColor(ci);
                 icona(v.simbolo, r.left + 18 * dpi, (r.top + r.bottom) / 2, 0.80f);
@@ -537,12 +576,16 @@ private:
             }
             rt->DrawText(v.testo.c_str(), (UINT32)v.testo.size(), v.titolo ? fmtTitolo : fmt, v.titolo ? D2D1_RECT_F{r.left + 10 * dpi, r.top, r.right - 8 * dpi, r.bottom} : rtxt,
                          pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            if (v.spuntata) {
+            if (v.spuntata && !v.titolo) {
+                pen->SetColor(v.disattivata ? c : accentCol);
+                const D2D1_RECT_F rchk = haIconaSinistra
+                    ? D2D1_RECT_F{r.right - 26 * dpi, r.top, r.right - 6 * dpi, r.bottom}
+                    : D2D1_RECT_F{r.left + 8 * dpi, r.top, r.left + 30 * dpi, r.bottom};
                 if (fmtIcona) {
                     const wchar_t chk[2] = {L'\uE73E', 0};
-                    rt->DrawText(chk, 1, fmtIcona, {r.left + 8 * dpi, r.top, r.left + 30 * dpi, r.bottom}, pen);
+                    rt->DrawText(chk, 1, fmtIcona, rchk, pen);
                 } else {
-                    const float cx = r.left + 16 * dpi, cy = (r.top + r.bottom) / 2;
+                    const float cx = (rchk.left + rchk.right) * 0.5f, cy = (r.top + r.bottom) / 2;
                     rt->DrawLine({cx - 4 * dpi, cy}, {cx - 1 * dpi, cy + 3 * dpi}, pen, 1.5f * dpi);
                     rt->DrawLine({cx - 1 * dpi, cy + 3 * dpi}, {cx + 4 * dpi, cy - 3 * dpi}, pen, 1.5f * dpi);
                 }
