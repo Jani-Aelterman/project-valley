@@ -28,6 +28,7 @@
 #include "ricerca.h"
 #include "systray.h"
 #include "actioncenter.h"
+#include "topbar.h"
 
 namespace {
 
@@ -39,9 +40,13 @@ static dock::Motore gDock;
 static ricerca::Ricerca gSearch;
 static systray::Flyout gTray;
 static actioncenter::Flyout gActionCenter;
+static topbar::Panel gTopPanel;
+static bool gShowDock = true;
 static bool gDockOk = false;
 static HWND gHostWnd = nullptr;
 static HWND gParentHwnd = nullptr;
+static HWND gTopBgHwnd = nullptr;
+static HWND gDockBgHwnd = nullptr;
 static HANDLE gParentProc = nullptr;
 static double gFreq = 1.0;
 
@@ -55,7 +60,17 @@ static UINT WM_NVD_TOGGLE_TRAY = 0;
 static UINT WM_NVD_TRAY_CLOSED = 0;
 static UINT WM_NVD_TOGGLE_ACTION_CENTER = 0;
 static UINT WM_NVD_ACTION_CENTER_CLOSED = 0;
+static UINT WM_NVD_SYNC_TOP_BACKDROP = 0;
+static UINT WM_NVD_SYNC_DOCK_BACKDROP = 0;
+static UINT WM_NVD_RAISE_OVERLAYS = 0;
 static const UINT WM_NVD_OPEN_LAUNCHER = WM_APP + 5;
+
+static void postBackdropSync(UINT msg, int x, int y, int w, int h) {
+    if (!gParentHwnd || !IsWindow(gParentHwnd) || !msg) return;
+    WPARAM wp = (WPARAM)(((uint64_t)(uint32_t)(int32_t)x << 32) | (uint32_t)(int32_t)y);
+    LPARAM lp = (LPARAM)(((uint64_t)(uint32_t)(int32_t)w << 32) | (uint32_t)(int32_t)h);
+    PostMessageW(gParentHwnd, msg, wp, lp);
+}
 static const UINT WM_NVD_OPEN_SEARCH = WM_APP + 8;
 
 // FluidWin low-level keyboard hook for:
@@ -261,6 +276,36 @@ static bool isFullscreenActive() {
     return true;
 }
 
+static bool isFullscreenOnPrimary() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid == GetCurrentProcessId()) return false;
+    wchar_t cls[64] = L"";
+    GetClassNameW(fg, cls, 64);
+    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd")) return false;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    if (!(mi.dwFlags & MONITORINFOF_PRIMARY)) return false;
+
+    RECT r{};
+    GetWindowRect(fg, &r);
+    const RECT& m = mi.rcMonitor;
+    const bool coversAll = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+    const bool zoomedApp = IsZoomed(fg) && isAppWindow(fg);
+
+    QUERY_USER_NOTIFICATION_STATE s{};
+    if (SUCCEEDED(SHQueryUserNotificationState(&s))) {
+        if (s == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
+        if (s == QUNS_PRESENTATION_MODE) return true;
+        if (s == QUNS_BUSY && coversAll && !zoomedApp) return true;
+    }
+    return !isAppWindow(fg) && coversAll;
+}
+
 static std::wstring toLowerW(std::wstring s) {
     for (auto& c : s) c = (wchar_t)towlower(c);
     return s;
@@ -344,10 +389,11 @@ static void applySettings(bool initial = false) {
     const int iconSize = (int)readRegDword(L"DockIconSize", 42);
     const int iconSpacing = (int)readRegDword(L"DockIconSpacing", 6);
     const bool showPreviews = readRegDword(L"DockShowPreviews", 1) != 0;
-    const int blur = (int)readRegDword(L"DockGlassBlur", 52);
-    const int opacity = (int)readRegDword(L"DockGlassOpacity", 58);
-    const int saturation = (int)readRegDword(L"DockGlassSaturation", 175);
-    const int edgeLight = (int)readRegDword(L"DockGlassEdgeLight", 18);
+    const bool showMediaPlayer = readRegDword(L"DockShowMediaPlayer", 1) != 0;
+    const int blur = (int)readRegDword(L"DockGlassBlur", 56);
+    const int opacity = (int)readRegDword(L"DockGlassOpacity", 62);
+    const int saturation = (int)readRegDword(L"DockGlassSaturation", 145);
+    const int edgeLight = (int)readRegDword(L"DockGlassEdgeLight", 15);
     dockglass::params() = {blur, opacity, saturation, edgeLight};
     const int corners = (int)readRegDword(L"DockCorners", 0);
     const bool multiMon = readRegDword(L"DockMultiMonitor", 1) != 0;
@@ -376,6 +422,7 @@ static void applySettings(bool initial = false) {
     if (initial) {
         gDock.altriSchermi = multiMon;
         gDock.usaLauncherDock = useDockStartMenu;
+        gDock.mostraMediaNelDock = showMediaPlayer;
         gDock.impostaLato(pos);
         gDock.impostaLatoIcone(iconSize);
         gDock.impostaDistanzaIcone(iconSpacing);
@@ -383,20 +430,32 @@ static void applySettings(bool initial = false) {
         return;
     }
 
-    if (!gDockOk) return;
-    gDock.impostaOraNelDock(false);
-    gDock.impostaLauncherDock(useDockStartMenu);
-    gDock.impostaLato(pos);
-    gDock.impostaAutoNascondi(autoHide);
-    gDock.impostaSpazio(reserveSpace);
-    gDock.impostaAltriSchermi(multiMon);
-    gDock.impostaAnteprime(showPreviews);
-    gDock.impostaLatoIcone(iconSize);
-    gDock.impostaDistanzaIcone(iconSpacing);
-    gDock.impostaMateriale(blur, opacity, saturation, edgeLight);
-    gDock.impostaTema(themeMode);
+    if (!initial) {
+        const bool wantDock = readRegDword(L"ShowDock", 1) != 0;
+        if (wantDock != gShowDock) {
+            gTopPanel.destroy();
+            PostQuitMessage(2);
+            return;
+        }
+    }
+
+    if (gDockOk) {
+        gDock.impostaOraNelDock(false);
+        gDock.impostaLauncherDock(useDockStartMenu);
+        gDock.impostaMediaNelDock(showMediaPlayer);
+        gDock.impostaLato(pos);
+        gDock.impostaAutoNascondi(autoHide);
+        gDock.impostaSpazio(reserveSpace);
+        gDock.impostaAltriSchermi(multiMon);
+        gDock.impostaAnteprime(showPreviews);
+        gDock.impostaLatoIcone(iconSize);
+        gDock.impostaDistanzaIcone(iconSpacing);
+        gDock.impostaMateriale(blur, opacity, saturation, edgeLight);
+        gDock.impostaTema(themeMode);
+    }
     gTray.refreshGlass();
     gActionCenter.refreshGlass();
+    if (gTopPanel.handle()) gTopPanel.reloadSettings();
 }
 
 static bool needsFrame() {
@@ -421,7 +480,12 @@ static void renderFrame() {
 }
 
 static void CALLBACK onWinEvent(HWINEVENTHOOK, DWORD ev, HWND h, LONG idObj, LONG idChild, DWORD, DWORD) {
-    if (!gDockOk || idObj != OBJID_WINDOW || idChild != CHILDID_SELF || !h) return;
+    if (idObj != OBJID_WINDOW || idChild != CHILDID_SELF || !h) return;
+    if (h == gTopBgHwnd || h == gDockBgHwnd) return;
+    if (ev == EVENT_SYSTEM_FOREGROUND) {
+        gTopPanel.onForegroundChanged(h);
+    }
+    if (!gDockOk) return;
     switch (ev) {
         case EVENT_SYSTEM_FOREGROUND:
         case EVENT_OBJECT_SHOW:
@@ -451,19 +515,35 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         applySettings(false);
         return 0;
     }
+    if (m == WM_NVD_RAISE_OVERLAYS && WM_NVD_RAISE_OVERLAYS) {
+        if (gTopPanel.handle() && IsWindowVisible(gTopPanel.handle())) {
+            SetWindowPos(gTopPanel.handle(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (gDockOk) gDock.portaIconeInCima();
+        return 0;
+    }
     if (m == WM_NVD_TOGGLE_TRAY && WM_NVD_TOGGLE_TRAY) {
-        if (gActionCenter.isOpen()) gActionCenter.close();
+        if (gActionCenter.isOpen()) {
+            gActionCenter.close();
+            gTopPanel.setActionCenterOpen(false);
+        }
         gTray.toggle((int)(intptr_t)w, (int)(intptr_t)l);
+        gTopPanel.setTrayOpen(gTray.isOpen());
         return 0;
     }
     if (m == WM_NVD_TOGGLE_ACTION_CENTER && WM_NVD_TOGGLE_ACTION_CENTER) {
-        if (gTray.isOpen()) gTray.close();
+        if (gTray.isOpen()) {
+            gTray.close();
+            gTopPanel.setTrayOpen(false);
+        }
         gActionCenter.toggle((int)(intptr_t)w, (int)(intptr_t)l);
+        gTopPanel.setActionCenterOpen(gActionCenter.isOpen());
         return 0;
     }
     if (m == WM_NVD_QUIT && WM_NVD_QUIT) {
         gTray.close();
         gActionCenter.close();
+        gTopPanel.destroy();
         if (gSearch.aperta()) gSearch.chiudi(false);
         PostQuitMessage(0);
         return 0;
@@ -494,13 +574,15 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             PostQuitMessage(0);
             return 0;
         }
+        const bool fs = isFullscreenActive();
+        gTopPanel.setFullscreenHidden(isFullscreenOnPrimary());
         if (gDockOk) {
-            const bool fs = isFullscreenActive();
             const int tipo = fs ? (isFullscreenGame() ? 2 : 1) : 0;
             gDock.schermoIntero(tipo);
             gDock.controllaFinestre();
             gDock.timer();
             if (gDock.scalaCambiata()) {
+                gTopPanel.destroy();
                 PostQuitMessage(2); // DPI changed: parent will restart dock
                 return 0;
             }
@@ -535,6 +617,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             parentPid = wcstoul(argv[++i], nullptr, 10);
         } else if (!wcscmp(argv[i], L"--parent-hwnd") && i + 1 < argc) {
             gParentHwnd = (HWND)(ULONG_PTR)wcstoull(argv[++i], nullptr, 10);
+        } else if (!wcscmp(argv[i], L"--top-bg-hwnd") && i + 1 < argc) {
+            gTopBgHwnd = (HWND)(ULONG_PTR)wcstoull(argv[++i], nullptr, 10);
+        } else if (!wcscmp(argv[i], L"--dock-bg-hwnd") && i + 1 < argc) {
+            gDockBgHwnd = (HWND)(ULONG_PTR)wcstoull(argv[++i], nullptr, 10);
         } else if (!wcscmp(argv[i], L"--tray-only") && i + 2 < argc) {
             trayOnly = true;
             trayX = _wtoi(argv[++i]);
@@ -557,8 +643,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WM_NVD_TRAY_CLOSED = RegisterWindowMessageW(L"NextValley.FluidDock.TrayClosed");
     WM_NVD_TOGGLE_ACTION_CENTER = RegisterWindowMessageW(L"NextValley.FluidDock.ToggleActionCenter");
     WM_NVD_ACTION_CENTER_CLOSED = RegisterWindowMessageW(L"NextValley.FluidDock.ActionCenterClosed");
+    WM_NVD_SYNC_TOP_BACKDROP = RegisterWindowMessageW(L"NextValley.FluidDock.SyncTopBackdrop");
+    WM_NVD_SYNC_DOCK_BACKDROP = RegisterWindowMessageW(L"NextValley.FluidDock.SyncDockBackdrop");
+    WM_NVD_RAISE_OVERLAYS = RegisterWindowMessageW(L"NextValley.FluidDock.RaiseOverlays");
 
     gTray.onClosed = [trayOnly]() {
+        gTopPanel.setTrayOpen(false);
         if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_TRAY_CLOSED) {
             PostMessageW(gParentHwnd, WM_NVD_TRAY_CLOSED, 0, 0);
         }
@@ -568,6 +658,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     };
 
     gActionCenter.onClosed = [actionCenterOnly]() {
+        gTopPanel.setActionCenterOpen(false);
         if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_ACTION_CENTER_CLOSED) {
             PostMessageW(gParentHwnd, WM_NVD_ACTION_CENTER_CLOSED, 0, 0);
         }
@@ -608,52 +699,106 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
-    // Clean up any leftover AppBar from a previous crash
-    dock::togliAppbarRimasta();
-
-    // Configure dock before initialization:
-    // Project Valley's TaskbarManager handles Windows taskbar visibility, not FluidDock.
-    gDock.barraSalvata = false;
-    gDock.salvaLato = [](int lato) {
-        writeRegDword(L"DockPosition", (DWORD)lato);
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_POSITION_CHANGED) {
-            PostMessageW(gParentHwnd, WM_NVD_POSITION_CHANGED, (WPARAM)lato, 0);
-        }
-    };
-    gDock.impostazioni = [](const RECT*) {
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
-            PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
-        }
-    };
-    gDock.esci = []() {
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
-            PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
-        } else {
-            PostQuitMessage(0);
-        }
-    };
-
-    applySettings(true);
-
-    gDockOk = gDock.inizializza(inst);
-    if (!gDockOk) {
-        gDock.chiudi();
-        ReleaseMutex(mutex);
-        CloseHandle(mutex);
-        if (gParentProc) CloseHandle(gParentProc);
-        OleUninitialize();
-        return 1;
-    }
-
-    applySettings(false);
-    gDock.controllaFinestre(true);
-
     WNDCLASSW wc{};
     wc.lpfnWndProc = hostWndProc;
     wc.hInstance = inst;
     wc.lpszClassName = HOST_CLASS;
     RegisterClassW(&wc);
     gHostWnd = CreateWindowExW(0, HOST_CLASS, L"NextValleyFluidDock", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+
+    gShowDock = readRegDword(L"ShowDock", 1) != 0;
+
+    if (gShowDock) {
+        // Clean up any leftover AppBar from a previous crash
+        dock::togliAppbarRimasta();
+
+        // Configure dock before initialization:
+        // Project Valley's TaskbarManager handles Windows taskbar visibility, not FluidDock.
+        gDock.extVetro = gDockBgHwnd;
+        if (gDockBgHwnd) {
+            gDock.onSyncExtVetro = [](int x, int y, int w, int h) {
+                postBackdropSync(WM_NVD_SYNC_DOCK_BACKDROP, x, y, w, h);
+            };
+        }
+        gDock.barraSalvata = false;
+        gDock.salvaLato = [](int lato) {
+            writeRegDword(L"DockPosition", (DWORD)lato);
+            if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_POSITION_CHANGED) {
+                PostMessageW(gParentHwnd, WM_NVD_POSITION_CHANGED, (WPARAM)lato, 0);
+            }
+        };
+        gDock.impostazioni = [](const RECT*) {
+            if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
+                PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
+            }
+        };
+        gDock.esci = []() {
+            if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
+                PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
+            } else {
+                PostQuitMessage(0);
+            }
+        };
+
+        applySettings(true);
+
+        gDockOk = gDock.inizializza(inst);
+        if (!gDockOk) {
+            gDock.chiudi();
+            ReleaseMutex(mutex);
+            CloseHandle(mutex);
+            if (gParentProc) CloseHandle(gParentProc);
+            OleUninitialize();
+            return 1;
+        }
+
+        applySettings(false);
+        gDock.controllaFinestre(true);
+    } else {
+        applySettings(true);
+        applySettings(false);
+    }
+
+    gTopPanel.onToggleTray = [](int ax, int ay) {
+        if (gActionCenter.isOpen()) {
+            gActionCenter.close();
+            gTopPanel.setActionCenterOpen(false);
+        }
+        gTray.toggle(ax, ay);
+        gTopPanel.setTrayOpen(gTray.isOpen());
+    };
+    gTopPanel.onToggleActionCenter = [](int ax, int ay) {
+        if (gTray.isOpen()) {
+            gTray.close();
+            gTopPanel.setTrayOpen(false);
+        }
+        gActionCenter.toggle(ax, ay);
+        gTopPanel.setActionCenterOpen(gActionCenter.isOpen());
+    };
+    gTopPanel.onOpenSearch = []() {
+        if (gSearchEnabled.load(std::memory_order_relaxed)) {
+            gSearch.apri();
+        }
+    };
+    gTopPanel.onOpenSettings = []() {
+        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
+            PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
+        }
+    };
+    gTopPanel.onExitApp = []() {
+        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
+            PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
+        } else {
+            PostQuitMessage(0);
+        }
+    };
+    if (gTopBgHwnd) {
+        gTopPanel.onSyncExternalBackdrop = [](int x, int y, int w, int h) {
+            postBackdropSync(WM_NVD_SYNC_TOP_BACKDROP, x, y, w, h);
+        };
+    }
+    gTopPanel.init(inst);
+
     SetTimer(gHostWnd, 1, 500, nullptr);
     gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
     SetTimer(gHostWnd, 2, 250, nullptr);
@@ -710,6 +855,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         KillTimer(gHostWnd, 2);
         DestroyWindow(gHostWnd);
     }
+
+    gTopPanel.destroy();
 
     if (gDockOk) {
         gDock.chiudi();

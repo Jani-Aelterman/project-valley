@@ -146,6 +146,121 @@ private:
     ComPtr<f::IPropertyValueStatics> valori;
     ComPtr<e::IGraphicsEffectSource> sorgente;
 };
+
+class FloodNode final : public e::IGraphicsEffect, public e::IGraphicsEffectSource, public EffectInterop {
+public:
+    FloodNode(float r, float g, float b, float a, f::IPropertyValueStatics* box)
+        : valori(box) { col[0] = r; col[1] = g; col[2] = b; col[3] = a; }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IInspectable) || iid == __uuidof(e::IGraphicsEffect) || iid == __uuidof(IAgileObject))
+            *out = static_cast<e::IGraphicsEffect*>(this);
+        else if (iid == __uuidof(e::IGraphicsEffectSource)) *out = static_cast<e::IGraphicsEffectSource*>(this);
+        else if (iid == iidEffect) *out = static_cast<EffectInterop*>(this);
+        else return E_NOINTERFACE;
+        AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++riferimenti; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG n = --riferimenti; if (!n) delete this; return n; }
+    HRESULT STDMETHODCALLTYPE GetIids(ULONG* n, IID** ids) override {
+        if (!n || !ids) return E_POINTER;
+        *n = 0; *ids = static_cast<IID*>(CoTaskMemAlloc(2 * sizeof(IID)));
+        if (!*ids) return E_OUTOFMEMORY;
+        (*ids)[0] = __uuidof(e::IGraphicsEffect); (*ids)[1] = __uuidof(e::IGraphicsEffectSource); *n = 2; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetRuntimeClassName(HSTRING* out) override { return get_Name(out); }
+    HRESULT STDMETHODCALLTYPE GetTrustLevel(TrustLevel* out) override { if (!out) return E_POINTER; *out = BaseTrust; return S_OK; }
+    HRESULT STDMETHODCALLTYPE get_Name(HSTRING* out) override {
+        if (!out) return E_POINTER;
+        return HStringReference(L"Flood").CopyTo(out);
+    }
+    HRESULT STDMETHODCALLTYPE put_Name(HSTRING) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* out) override {
+        if (!out) return E_POINTER;
+        *out = CLSID_D2D1Flood; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR, UINT*, INT*) override { return E_INVALIDARG; }
+    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* n) override { if (!n) return E_POINTER; *n = 1; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetProperty(UINT i, f::IPropertyValue** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (i != 0) return E_BOUNDS;
+        ComPtr<IInspectable> p;
+        HRESULT hr = valori->CreateSingleArray(4, col, &p);
+        return FAILED(hr) ? hr : p.CopyTo(out);
+    }
+    HRESULT STDMETHODCALLTYPE GetSource(UINT, e::IGraphicsEffectSource** out) override {
+        if (out) *out = nullptr;
+        return E_BOUNDS;
+    }
+    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* n) override { if (!n) return E_POINTER; *n = 0; return S_OK; }
+private:
+    std::atomic<ULONG> riferimenti{1};
+    float col[4]{};
+    ComPtr<f::IPropertyValueStatics> valori;
+};
+
+class BlendNode final : public e::IGraphicsEffect, public e::IGraphicsEffectSource, public EffectInterop {
+public:
+    BlendNode(UINT32 m, f::IPropertyValueStatics* box, e::IGraphicsEffectSource* dstIn, e::IGraphicsEffectSource* srcIn)
+        : mode(m), valori(box), dst(dstIn), src(srcIn) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IInspectable) || iid == __uuidof(e::IGraphicsEffect) || iid == __uuidof(IAgileObject))
+            *out = static_cast<e::IGraphicsEffect*>(this);
+        else if (iid == __uuidof(e::IGraphicsEffectSource)) *out = static_cast<e::IGraphicsEffectSource*>(this);
+        else if (iid == iidEffect) *out = static_cast<EffectInterop*>(this);
+        else return E_NOINTERFACE;
+        AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++riferimenti; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG n = --riferimenti; if (!n) delete this; return n; }
+    HRESULT STDMETHODCALLTYPE GetIids(ULONG* n, IID** ids) override {
+        if (!n || !ids) return E_POINTER;
+        *n = 0; *ids = static_cast<IID*>(CoTaskMemAlloc(2 * sizeof(IID)));
+        if (!*ids) return E_OUTOFMEMORY;
+        (*ids)[0] = __uuidof(e::IGraphicsEffect); (*ids)[1] = __uuidof(e::IGraphicsEffectSource); *n = 2; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetRuntimeClassName(HSTRING* out) override { return get_Name(out); }
+    HRESULT STDMETHODCALLTYPE GetTrustLevel(TrustLevel* out) override { if (!out) return E_POINTER; *out = BaseTrust; return S_OK; }
+    HRESULT STDMETHODCALLTYPE get_Name(HSTRING* out) override {
+        if (!out) return E_POINTER;
+        return HStringReference(L"Blend").CopyTo(out);
+    }
+    HRESULT STDMETHODCALLTYPE put_Name(HSTRING) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* out) override {
+        if (!out) return E_POINTER;
+        *out = CLSID_D2D1Blend; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR, UINT*, INT*) override { return E_INVALIDARG; }
+    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* n) override { if (!n) return E_POINTER; *n = 1; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetProperty(UINT i, f::IPropertyValue** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (i != 0) return E_BOUNDS;
+        ComPtr<IInspectable> p;
+        HRESULT hr = valori->CreateUInt32(mode, &p);
+        return FAILED(hr) ? hr : p.CopyTo(out);
+    }
+    HRESULT STDMETHODCALLTYPE GetSource(UINT i, e::IGraphicsEffectSource** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (i == 0) return dst.CopyTo(out);
+        if (i == 1) return src.CopyTo(out);
+        return E_BOUNDS;
+    }
+    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* n) override { if (!n) return E_POINTER; *n = 2; return S_OK; }
+private:
+    std::atomic<ULONG> riferimenti{1};
+    UINT32 mode;
+    ComPtr<f::IPropertyValueStatics> valori;
+    ComPtr<e::IGraphicsEffectSource> dst;
+    ComPtr<e::IGraphicsEffectSource> src;
+};
 } // namespace abi
 
 class Sfondo {
@@ -160,14 +275,18 @@ public:
 
     // Dimensioni e offset fisici del dock intero: il client HWND puo' essere
     // tagliato al bordo del monitor durante la scomparsa.
-    bool imposta(float blur, float sat, float dpi, float raggio, int w, int h, int x = 0, int y = 0) {
+    bool imposta(float blur, float sat, float dpi, float raggio, int w, int h, int x = 0, int y = 0,
+                 float lumR = 0.0f, float lumG = 0.0f, float lumB = 0.0f, float lumA = 0.0f) {
         if (!visual || w <= 0 || h <= 0 || dpi <= 0) return false;
         const float deviazione = std::clamp(blur, 0.0f, 80.0f) * dpi;
         sat = std::clamp(sat, 0.5f, 2.5f);
-        if (deviazione != ultimoBlur || sat != ultimaSat) {
-            ultimo = filtri(deviazione, sat);
+        lumA = std::clamp(lumA, 0.0f, 1.0f);
+        if (deviazione != ultimoBlur || sat != ultimaSat ||
+            lumR != ultimoLumR || lumG != ultimoLumG || lumB != ultimoLumB || lumA != ultimoLumA) {
+            ultimo = filtri(deviazione, sat, lumR, lumG, lumB, lumA);
             if (FAILED(ultimo)) return false;
             ultimoBlur = deviazione; ultimaSat = sat;
+            ultimoLumR = lumR; ultimoLumG = lumG; ultimoLumB = lumB; ultimoLumA = lumA;
         }
         // ok(): ricorda l'esito in 'ultimo' e dice se e' riuscito (le catene si fermano al primo errore, come prima con
         // "FAILED(ultimo = ...) ||", che clang-tidy segnala come assegnazione dentro l'if)
@@ -220,6 +339,7 @@ public:
         target.Reset(); visual.Reset(); sprite.Reset(); clip.Reset();
         sfondo.Reset(); sorgente.Reset(); box.Reset(); compositor.Reset();
         ultimoBlur = ultimaSat = ultimoRaggio = -1;
+        ultimoLumR = ultimoLumG = ultimoLumB = ultimoLumA = -1;
         ultimoW = ultimoH = ultimoX = ultimoY = 0;
     }
 private:
@@ -236,6 +356,7 @@ private:
     abi::ComPtr<abi::f::IPropertyValueStatics> box;
     HRESULT ultimo = S_OK;
     float ultimoBlur = -1, ultimaSat = -1, ultimoRaggio = -1;
+    float ultimoLumR = -1, ultimoLumG = -1, ultimoLumB = -1, ultimoLumA = -1;
     int ultimoW = 0, ultimoH = 0, ultimoX = 0, ultimoY = 0;
 
     HRESULT inizializza(HWND h) {
@@ -283,29 +404,50 @@ private:
         return parametro.As(&sorgente);
     }
 
-    HRESULT filtri(float blur, float sat) {
+    HRESULT filtri(float blur, float sat, float lumR, float lumG, float lumB, float lumA) {
         using namespace abi;
-        ComPtr<e::IGraphicsEffectSource> input = sorgente;
-        ComPtr<e::IGraphicsEffect> effetto;
-        auto aggiungi = [&](Filtro::Tipo tipo, float v) -> HRESULT {
-            auto* nodo = new(std::nothrow) Filtro(tipo, v, box.Get(), input.Get());
-            if (!nodo) return E_OUTOFMEMORY;
-            effetto.Attach(static_cast<e::IGraphicsEffect*>(nodo));
-            input = static_cast<e::IGraphicsEffectSource*>(nodo);
-            return S_OK;
+        auto buildGraph = [&](bool withLum) -> HRESULT {
+            ComPtr<e::IGraphicsEffectSource> input = sorgente;
+            ComPtr<e::IGraphicsEffect> effetto;
+            auto aggiungi = [&](Filtro::Tipo tipo, float v) -> HRESULT {
+                auto* nodo = new(std::nothrow) Filtro(tipo, v, box.Get(), input.Get());
+                if (!nodo) return E_OUTOFMEMORY;
+                effetto.Attach(static_cast<e::IGraphicsEffect*>(nodo));
+                input = static_cast<e::IGraphicsEffectSource*>(nodo);
+                return S_OK;
+            };
+            HRESULT hr = S_OK;
+            auto ok = [&hr](HRESULT r) { hr = r; return SUCCEEDED(r); };
+            if (blur > 0 && !ok(aggiungi(Filtro::Sfocatura, blur))) return hr;
+            if (sat != 1 && !ok(aggiungi(Filtro::Saturazione, sat))) return hr;
+            if (withLum && lumA > 0.001f) {
+                ComPtr<e::IGraphicsEffectSource> floodSrc;
+                auto* fn = new(std::nothrow) FloodNode(lumR, lumG, lumB, lumA, box.Get());
+                if (!fn) return E_OUTOFMEMORY;
+                floodSrc.Attach(static_cast<e::IGraphicsEffectSource*>(fn));
+                // In Direct2D CLSID_D2D1Blend with Input 0 = backdrop (Destination) and Input 1 = flood (Source),
+                // D2D1_BLEND_MODE_COLOR preserves the backdrop's hue/saturation while clamping its luminosity
+                // to the flood color, matching WinUI's AcrylicBrush pipeline.
+                auto* bn = new(std::nothrow) BlendNode((UINT32)D2D1_BLEND_MODE_COLOR, box.Get(), input.Get(), floodSrc.Get());
+                if (!bn) return E_OUTOFMEMORY;
+                effetto.Attach(static_cast<e::IGraphicsEffect*>(bn));
+                input = static_cast<e::IGraphicsEffectSource*>(bn);
+            }
+            if (!effetto) return sprite->put_Brush(nullptr);
+            ComPtr<c::ICompositionEffectFactory> fabbrica;
+            ComPtr<c::ICompositionEffectBrush> pennello;
+            ComPtr<c::ICompositionBrush> pronto;
+            if (!ok(compositor->CreateEffectFactory(effetto.Get(), &fabbrica)) ||
+                !ok(fabbrica->CreateBrush(&pennello)) || !ok(pennello->SetSourceParameter(HStringReference(L"Desktop").Get(), sfondo.Get())) ||
+                !ok(pennello.As(&pronto))) return hr;
+            return sprite->put_Brush(pronto.Get());
         };
-        HRESULT hr = S_OK;
-        auto ok = [&hr](HRESULT r) { hr = r; return SUCCEEDED(r); };   // (vedi imposta)
-        if (blur > 0 && !ok(aggiungi(Filtro::Sfocatura, blur))) return hr;
-        if (sat != 1 && !ok(aggiungi(Filtro::Saturazione, sat))) return hr;
-        if (!effetto) return sprite->put_Brush(nullptr);  // trasparenza ottica, nessun filtro
-        ComPtr<c::ICompositionEffectFactory> fabbrica;
-        ComPtr<c::ICompositionEffectBrush> pennello;
-        ComPtr<c::ICompositionBrush> pronto;
-        if (!ok(compositor->CreateEffectFactory(effetto.Get(), &fabbrica)) ||
-            !ok(fabbrica->CreateBrush(&pennello)) || !ok(pennello->SetSourceParameter(HStringReference(L"Desktop").Get(), sfondo.Get())) ||
-            !ok(pennello.As(&pronto))) return hr;
-        return sprite->put_Brush(pronto.Get());
+
+        HRESULT hr = buildGraph(true);
+        if (FAILED(hr) && lumA > 0.001f) {
+            hr = buildGraph(false);
+        }
+        return hr;
     }
 };
 } // namespace vetrodock

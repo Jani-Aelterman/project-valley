@@ -85,6 +85,9 @@ namespace NextValleyDock
         [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr hMenu);
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out Helpers.NativeMethods.RECT lpRect);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);
+        [StructLayout(LayoutKind.Sequential)] private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
         [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
         private const uint MF_BYPOSITION = 0x400, MF_STRING = 0x0, MF_SEPARATOR = 0x800;
         private const uint TPM_BOTTOMALIGN = 0x20, TPM_RETURNCMD = 0x100;
@@ -102,6 +105,10 @@ namespace NextValleyDock
         private IntPtr _hWnd = IntPtr.Zero;   // main window
         private IntPtr _trayHwnd = IntPtr.Zero; // hidden tray message window
         public IntPtr MessageHwnd => _trayHwnd;
+        private Helpers.AcrylicBackdropWindow? _topPanelBackdrop;
+        private Helpers.AcrylicBackdropWindow? _dockBackdrop;
+        public IntPtr TopPanelBackdropHwnd => _topPanelBackdrop?.Hwnd ?? IntPtr.Zero;
+        public IntPtr DockBackdropHwnd => _dockBackdrop?.Hwnd ?? IntPtr.Zero;
         private Microsoft.UI.Xaml.Window? _trayWindow;
         private static string GetAppIconPath() => Path.Combine(AppContext.BaseDirectory, "Assets", "Project-Valley-Logo-Rounded.ico");
 
@@ -118,6 +125,7 @@ namespace NextValleyDock
 
             // Set up the custom dock behavior FIRST (changes presenter)
             SetupDock();
+            // Use native in-process C++ Windows.UI.Composition backdrops in NextValleyFluidDock (zero cross-process IPC lag)
             SetupClock();
             SetupForegroundAppTracker();
             SetupStatusIcons();
@@ -162,9 +170,27 @@ namespace NextValleyDock
 
         private void OnSettingChanged(object? sender, string settingName)
         {
-            if (settingName == "ShowTopPanel" || settingName == "PanelHeight")
+            if (settingName == "ShowTopPanel" || settingName == "UseNativeTopPanel" || settingName == "PanelHeight")
             {
-                this.DispatcherQueue.TryEnqueue(() => ApplyPanelSettings());
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    ApplyPanelSettings();
+                    if (!Helpers.SettingsManager.ShowTopPanel || !Helpers.SettingsManager.UseNativeTopPanel)
+                    {
+                        _topPanelBackdrop?.Hide();
+                    }
+                });
+            }
+            else if (settingName == "ShowDock")
+            {
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!Helpers.SettingsManager.ShowDock) _dockBackdrop?.Hide();
+                });
+            }
+            else if (settingName == "DockCorners")
+            {
+                this.DispatcherQueue.TryEnqueue(() => _dockBackdrop?.UpdateCorners(Helpers.SettingsManager.DockCorners));
             }
             else if (settingName == "Theme")
             {
@@ -185,6 +211,8 @@ namespace NextValleyDock
                 {
                     backdrop.UpdateTheme();
                 }
+                _topPanelBackdrop?.UpdateTheme();
+                _dockBackdrop?.UpdateTheme();
             }
             catch (Exception ex)
             {
@@ -192,10 +220,12 @@ namespace NextValleyDock
             }
         }
 
+        public void EnsurePanelVisibility() => ApplyPanelSettings();
+
         private void ApplyPanelSettings()
         {
-            bool show = Helpers.SettingsManager.ShowTopPanel;
-            if (show)
+            bool showLegacy = Helpers.SettingsManager.ShowTopPanel && !Helpers.SettingsManager.UseNativeTopPanel;
+            if (showLegacy)
             {
                 UpdateDockPosition(); 
                 this.AppWindow.Show();
@@ -253,6 +283,44 @@ namespace NextValleyDock
                 _lastActionCenterCloseTime = DateTime.Now;
                 return IntPtr.Zero;
             }
+            if (msg == Helpers.FluidDockService.WmSyncTopBackdrop && Helpers.FluidDockService.WmSyncTopBackdrop != 0)
+            {
+                while (PeekMessageW(out var next, hwnd, msg, msg, 0x0001))
+                {
+                    wParam = next.wParam;
+                    lParam = next.lParam;
+                }
+                ulong wp = (ulong)wParam.ToInt64();
+                ulong lp = (ulong)lParam.ToInt64();
+                int x = unchecked((int)(uint)(wp >> 32));
+                int y = unchecked((int)(uint)(wp & 0xFFFFFFFF));
+                int w = unchecked((int)(uint)(lp >> 32));
+                int h = unchecked((int)(uint)(lp & 0xFFFFFFFF));
+                if (_topPanelBackdrop != null && _topPanelBackdrop.Sync(x, y, w, h))
+                {
+                    Helpers.FluidDockService.Instance.RaiseOverlays();
+                }
+                return IntPtr.Zero;
+            }
+            if (msg == Helpers.FluidDockService.WmSyncDockBackdrop && Helpers.FluidDockService.WmSyncDockBackdrop != 0)
+            {
+                while (PeekMessageW(out var next, hwnd, msg, msg, 0x0001))
+                {
+                    wParam = next.wParam;
+                    lParam = next.lParam;
+                }
+                ulong wp = (ulong)wParam.ToInt64();
+                ulong lp = (ulong)lParam.ToInt64();
+                int x = unchecked((int)(uint)(wp >> 32));
+                int y = unchecked((int)(uint)(wp & 0xFFFFFFFF));
+                int w = unchecked((int)(uint)(lp >> 32));
+                int h = unchecked((int)(uint)(lp & 0xFFFFFFFF));
+                if (_dockBackdrop != null && _dockBackdrop.Sync(x, y, w, h))
+                {
+                    Helpers.FluidDockService.Instance.RaiseOverlays();
+                }
+                return IntPtr.Zero;
+            }
             if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SETTINGCHANGE)
             {
                 // Give Windows Shell a brief moment to stabilize the Work Area before querying
@@ -294,6 +362,8 @@ namespace NextValleyDock
                 Shell_NotifyIcon(NIM_DELETE, ref nid);
             }
             if (_popupMenu != IntPtr.Zero) DestroyMenu(_popupMenu);
+            _topPanelBackdrop?.Close();
+            _dockBackdrop?.Close();
             _trayWindow?.Close();
             UnregisterAppBar();
             Helpers.FluidDockService.Instance.Stop();
@@ -410,8 +480,8 @@ namespace NextValleyDock
             double logicalHeight = Helpers.SettingsManager.PanelHeight;
             if (logicalHeight < 32 || logicalHeight > 128) logicalHeight = 32;            int dockHeight = (int)Math.Ceiling(logicalHeight * scale);
             int screenWidth = displayArea.OuterBounds.Width;
-            // Register as AppBar and resize window IF enabled
-            if (Helpers.SettingsManager.ShowTopPanel)
+            // Register as AppBar and resize window IF legacy WinUI3 top panel is enabled
+            if (Helpers.SettingsManager.ShowTopPanel && !Helpers.SettingsManager.UseNativeTopPanel)
             {
                 RegisterAppBar(hWnd, screenWidth, dockHeight, appWindow);
             }

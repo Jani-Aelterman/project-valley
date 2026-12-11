@@ -140,27 +140,33 @@ namespace NextValleyDock.Helpers
             set => SetBool("DockShowPreviews", value);
         }
 
+        public static bool DockShowMediaPlayer
+        {
+            get => GetBool("DockShowMediaPlayer", true);
+            set => SetBool("DockShowMediaPlayer", value);
+        }
+
         public static int DockGlassBlur
         {
-            get => GetInt("DockGlassBlur", 52);
+            get => GetInt("DockGlassBlur", 56);
             set => SetInt("DockGlassBlur", Math.Clamp(value, 0, 80));
         }
 
         public static int DockGlassOpacity
         {
-            get => GetInt("DockGlassOpacity", 58);
+            get => GetInt("DockGlassOpacity", 62);
             set => SetInt("DockGlassOpacity", Math.Clamp(value, 0, 90));
         }
 
         public static int DockGlassSaturation
         {
-            get => GetInt("DockGlassSaturation", 175);
+            get => GetInt("DockGlassSaturation", 145);
             set => SetInt("DockGlassSaturation", Math.Clamp(value, 0, 250));
         }
 
         public static int DockGlassEdgeLight
         {
-            get => GetInt("DockGlassEdgeLight", 18);
+            get => GetInt("DockGlassEdgeLight", 15);
             set => SetInt("DockGlassEdgeLight", Math.Clamp(value, 0, 100));
         }
 
@@ -264,6 +270,30 @@ namespace NextValleyDock.Helpers
         {
             get => GetBool("UseNativeActionCenter", true);
             set => SetBool("UseNativeActionCenter", value);
+        }
+
+        public static bool UseNativeTopPanel
+        {
+            get => GetBool("UseNativeTopPanel", true);
+            set => SetBool("UseNativeTopPanel", value);
+        }
+
+        public static string PanelLeftModules
+        {
+            get => GetString("PanelLeftModules", "weather");
+            set => SetString("PanelLeftModules", value);
+        }
+
+        public static string PanelCenterModules
+        {
+            get => GetString("PanelCenterModules", "search,appname");
+            set => SetString("PanelCenterModules", value);
+        }
+
+        public static string PanelRightModules
+        {
+            get => GetString("PanelRightModules", "tray,actioncenter,datetime");
+            set => SetString("PanelRightModules", value);
         }
 
         public static string Latitude

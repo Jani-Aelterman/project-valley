@@ -18,6 +18,9 @@ namespace NextValleyDock.Helpers
         public static readonly uint WmTrayClosed = RegisterWindowMessage("NextValley.FluidDock.TrayClosed");
         public static readonly uint WmToggleActionCenter = RegisterWindowMessage("NextValley.FluidDock.ToggleActionCenter");
         public static readonly uint WmActionCenterClosed = RegisterWindowMessage("NextValley.FluidDock.ActionCenterClosed");
+        public static readonly uint WmSyncTopBackdrop = RegisterWindowMessage("NextValley.FluidDock.SyncTopBackdrop");
+        public static readonly uint WmSyncDockBackdrop = RegisterWindowMessage("NextValley.FluidDock.SyncDockBackdrop");
+        public static readonly uint WmRaiseOverlays = RegisterWindowMessage("NextValley.FluidDock.RaiseOverlays");
 
         private const string HostClassName = "NextValley.FluidDockHost";
 
@@ -25,6 +28,8 @@ namespace NextValleyDock.Helpers
         private Process? _process;
         private IntPtr _jobHandle = IntPtr.Zero;
         private IntPtr _parentHwnd = IntPtr.Zero;
+        private IntPtr _topBgHwnd = IntPtr.Zero;
+        private IntPtr _dockBgHwnd = IntPtr.Zero;
         private bool _shouldRun = false;
 
         private FluidDockService()
@@ -44,11 +49,13 @@ namespace NextValleyDock.Helpers
             }
         }
 
-        public void Start(IntPtr parentHwnd)
+        public void Start(IntPtr parentHwnd, IntPtr topBgHwnd = default, IntPtr dockBgHwnd = default)
         {
             lock (_lock)
             {
                 _parentHwnd = parentHwnd;
+                _topBgHwnd = topBgHwnd;
+                _dockBgHwnd = dockBgHwnd;
                 _shouldRun = true;
 
                 if (_process != null && !_process.HasExited)
@@ -168,6 +175,15 @@ namespace NextValleyDock.Helpers
             }
         }
 
+        public void RaiseOverlays()
+        {
+            IntPtr hostHwnd = FindWindow(HostClassName, null);
+            if (hostHwnd != IntPtr.Zero && WmRaiseOverlays != 0)
+            {
+                PostMessage(hostHwnd, WmRaiseOverlays, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+
         private void NotifySettingsChangedInternal()
         {
             IntPtr hostHwnd = FindWindow(HostClassName, null);
@@ -194,10 +210,14 @@ namespace NextValleyDock.Helpers
                 System.Threading.Thread.Sleep(250);
             }
 
+            string extraArgs = "";
+            if (_topBgHwnd != IntPtr.Zero) extraArgs += $" --top-bg-hwnd {(ulong)_topBgHwnd.ToInt64()}";
+            if (_dockBgHwnd != IntPtr.Zero) extraArgs += $" --dock-bg-hwnd {(ulong)_dockBgHwnd.ToInt64()}";
+
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
-                Arguments = $"--parent-pid {Environment.ProcessId} --parent-hwnd {(ulong)_parentHwnd.ToInt64()}",
+                Arguments = $"--parent-pid {Environment.ProcessId} --parent-hwnd {(ulong)_parentHwnd.ToInt64()}{extraArgs}",
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true

@@ -12,17 +12,35 @@
 #include <dwmapi.h>
 #include <d2d1.h>
 #include <algorithm>
+#include <cstdint>
+#include <vector>
 #include "vetro_dock.h"
 #include "superficie_dock.h"
 #include "raggio.h"
 
 namespace dockglass {
 
+inline constexpr float TASKBAR_BLUR = 30.0f;
+inline constexpr float TASKBAR_SAT = 1.0f;
+
+inline D2D1_COLOR_F taskbarTint(bool dark) {
+    return dark ? D2D1::ColorF(34.0f / 255.0f, 34.0f / 255.0f, 34.0f / 255.0f, 1.0f)
+                : D2D1::ColorF(243.0f / 255.0f, 243.0f / 255.0f, 243.0f / 255.0f, 1.0f);
+}
+
+inline float taskbarOpacity(bool dark) {
+    return dark ? 0.50f : 0.55f;
+}
+
+inline float taskbarLumOpacity(bool dark) {
+    return dark ? 0.92f : 0.85f;
+}
+
 struct Params {
-    int blur = 52;
-    int opacity = 58;
-    int saturation = 175;
-    int edgeLight = 18;
+    int blur = 56;
+    int opacity = 62;
+    int saturation = 145;
+    int edgeLight = 15;
 };
 
 inline Params& params() {
@@ -38,9 +56,7 @@ inline float cornerRadius(float dpi) {
 }
 
 inline D2D1_COLOR_F surfaceTint(bool dark) {
-    // Exact same dark/light tint as FluidDock (dock.h)
-    return dark ? D2D1::ColorF(19.0f / 255.0f, 21.0f / 255.0f, 25.0f / 255.0f, 1.0f)
-                : D2D1::ColorF(249.0f / 255.0f, 249.0f / 255.0f, 251.0f / 255.0f, 1.0f);
+    return taskbarTint(dark);
 }
 
 inline D2D1_COLOR_F accentColor(bool dark) {
@@ -116,12 +132,19 @@ public:
         return ready;
     }
 
-    void placeBehind(HWND fg, int x, int y, int w, int h, float dpi) {
+    void placeBehind(HWND fg, int x, int y, int w, int h, float dpi, float overrideRadius = -1.0f) {
         if (!ensure() || !fg) return;
         const auto& p = params();
-        const float rad = cornerRadius(dpi);
+        const float rad = (overrideRadius >= 0.0f) ? overrideRadius : cornerRadius(dpi);
         sfondo.imposta((float)p.blur, p.saturation / 100.0f, dpi, rad, w, h, 0, 0);
         // Put bgHwnd directly beneath fg in Z-order
+        SetWindowPos(bgHwnd, fg, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void placeBehindCustom(HWND fg, int x, int y, int w, int h, float dpi, float blur, float sat, float rad,
+                           float lumR = 0.0f, float lumG = 0.0f, float lumB = 0.0f, float lumA = 0.0f) {
+        if (!ensure() || !fg) return;
+        sfondo.imposta(blur, sat, dpi, rad, w, h, 0, 0, lumR, lumG, lumB, lumA);
         SetWindowPos(bgHwnd, fg, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
@@ -141,6 +164,64 @@ private:
     HWND bgHwnd = nullptr;
     vetrodock::Sfondo sfondo;
     bool ready = false;
+};
+
+class NoiseBrush {
+public:
+    ~NoiseBrush() { release(); }
+
+    void release() {
+        if (brush) { brush->Release(); brush = nullptr; }
+        owner = nullptr;
+    }
+
+    ID2D1BitmapBrush* get(ID2D1RenderTarget* rt, bool dark) {
+        if (!rt) return nullptr;
+        const float op = dark ? 0.025f : 0.022f;
+        if (brush && owner == rt) {
+            brush->SetOpacity(op);
+            return brush;
+        }
+        release();
+
+        constexpr UINT sz = 256;
+        std::vector<uint32_t> px(sz * sz);
+        uint32_t s = 0x6D2B79F5u;
+        auto nextByte = [&s]() -> uint32_t {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            return s & 0xFFu;
+        };
+        for (size_t i = 0; i < px.size(); i++) {
+            // Triangular monochrome micro-grain (subtle frosted texture matching Windows 11 Acrylic)
+            const uint32_t v = (nextByte() + nextByte()) >> 1;
+            px[i] = (0xFFu << 24) | (v << 16) | (v << 8) | v;
+        }
+
+        ID2D1Bitmap* bmp = nullptr;
+        D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(rt->CreateBitmap(D2D1::SizeU(sz, sz), px.data(), sz * sizeof(uint32_t), &bp, &bmp)) || !bmp) {
+            return nullptr;
+        }
+
+        D2D1_BITMAP_BRUSH_PROPERTIES bbp = D2D1::BitmapBrushProperties(
+            D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        const HRESULT hr = rt->CreateBitmapBrush(bmp, &bbp, nullptr, &brush);
+        bmp->Release();
+        if (FAILED(hr) || !brush) {
+            brush = nullptr;
+            return nullptr;
+        }
+        brush->SetOpacity(op);
+        owner = rt;
+        return brush;
+    }
+
+private:
+    ID2D1RenderTarget* owner = nullptr;
+    ID2D1BitmapBrush* brush = nullptr;
 };
 
 } // namespace dockglass

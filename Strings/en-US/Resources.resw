@@ -202,4 +202,15 @@
   <data name="ResetSearchShortcutButton.ToolTipService.ToolTip" xml:space="preserve"><value>Reset to default (Alt + Space)</value></data>
   <data name="SettingSearchEdgeGlow.Text" xml:space="preserve"><value>Screen edge glow (Copilot style)</value></data>
   <data name="SettingSearchEdgeGlowDesc.Text" xml:space="preserve"><value>Show a fluid light wave and luminous Microsoft Copilot-style edge glow around the screen when opening search</value></data>
+  <data name="SettingDockMediaPlayer.Text" xml:space="preserve">
+    <value>Media player in dock</value>
+  </data>
+  <data name="SettingDockMediaPlayerDesc.Text" xml:space="preserve">
+    <value>Show currently playing media and WinUI 3 playback controls in the dock</value>
+  </data>
+  <data name="SettingUseNativeTopPanel.Text" xml:space="preserve"><value>Native C++ Panel</value></data>
+  <data name="SettingUseNativeTopPanelDesc.Text" xml:space="preserve"><value>Use the rewritten C++ WinUI 3 top panel with modular layout and instant search, system tray, and action center integration</value></data>
+  <data name="HeaderPanelLayout.Text" xml:space="preserve"><value>Modular panel layout</value></data>
+  <data name="SettingPanelLayoutDesc.Text" xml:space="preserve"><value>Choose whether each module appears on the left, center, right, or hidden, and adjust its order.</value></data>
+  <data name="ResetPanelLayoutButton.Content" xml:space="preserve"><value>Reset default layout</value></data>
 </root>

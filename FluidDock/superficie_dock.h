@@ -7,13 +7,19 @@ namespace vetrodock {
 // Windows 11 Start Menu / Taskbar Acrylic surface with crisp uniform 1px Fluent 2 rounded border.
 inline void disegnaSuperficie(ID2D1RenderTarget* dc, ID2D1SolidColorBrush* pennello,
                               const D2D1_RECT_F& f, float raggio, float dpi,
-                              D2D1_COLOR_F tinta, float opacita, float bordo) {
+                              D2D1_COLOR_F tinta, float opacita, float bordo,
+                              ID2D1BitmapBrush* grana = nullptr) {
     const bool scuro = 0.2126f * tinta.r + 0.7152f * tinta.g + 0.0722f * tinta.b < 0.55f;
 
     // Translucent Windows 11 Acrylic tint letting deep wallpaper colors bleed softly through
-    tinta.a = std::clamp(opacita, 0.0f, 0.96f);
-    pennello->SetColor(tinta);
-    dc->FillRoundedRectangle({f, raggio, raggio}, pennello);
+    if (opacita > 0.001f) {
+        tinta.a = std::clamp(opacita, 0.0f, 0.96f);
+        pennello->SetColor(tinta);
+        dc->FillRoundedRectangle({f, raggio, raggio}, pennello);
+    }
+    if (grana) {
+        dc->FillRoundedRectangle({f, raggio, raggio}, grana);
+    }
 
     // Crisp uniform 1px Fluent 2 border matching Windows 11 Start Menu & Flyout stroke
     const float sp = 1.0f;

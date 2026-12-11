@@ -28,6 +28,7 @@
 #include "vetro.h"
 #include "vetro_dock.h"
 #include "superficie_dock.h"
+#include "dock_glass.h"
 #include "gpu.h"
 #include "pool.h"
 #include "altrui.h"
@@ -490,12 +491,13 @@ public:
         if (barraSalvata) { tb.lParam = statoBarraPrima | ABS_AUTOHIDE; SHAppBarMessage(ABM_SETSTATE, &tb); }
 
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&audio));
+        if (mostraMediaNelDock) lettoreMedia.avvia();
         aggiornaStato(true);
         leggiOrdineFissate();   // (l'ordine scelto trascinando le icone, #23)
         caricaNascoste();       // (le app nascoste dal dock, PR #20)
         aggiornaApp();
         attivo = true;
-        ShowWindow(vetro, SW_SHOWNOACTIVATE);
+        if (vetro && vetro != extVetro) ShowWindow(vetro, SW_SHOWNOACTIVATE);
 
         ShowWindow(icone, SW_SHOWNOACTIVATE);
         dirty = true;
@@ -517,18 +519,30 @@ public:
     }
 
     void chiudi() {
+        lettoreMedia.ferma();
+        for (IDWriteTextFormat** f : {&fmtMediaTitolo, &fmtMediaArtista, &fmtMediaIcona}) {
+            if (*f) { (*f)->Release(); *f = nullptr; }
+        }
         if (avvisiRisparmio) { UnregisterPowerSettingNotification(avvisiRisparmio); avvisiRisparmio = nullptr; }
         fermaIcone();
         fermaNotifiche();
         logoControllo.Reset();
         sfondoDock.chiudi();
+        granaDock.release();
         vetroComposto = false;
         if (!attivo) return;
         attivo = false;
         aggiornaAppbar();   // lo spazio riservato si libera (le finestre ingrandite tornano fino in fondo)
         // (solo se il dock l'aveva cambiata: senza, si annullerebbe una scelta fatta intanto dall'utente, R20261121-115814-S2)
         if (barraSalvata) { APPBARDATA tb{}; tb.cbSize = sizeof(tb); tb.lParam = statoBarraPrima; SHAppBarMessage(ABM_SETSTATE, &tb); }
-        ShowWindow(icone, SW_HIDE); ShowWindow(vetro, SW_HIDE); ShowWindow(vetroStato, SW_HIDE); ShowWindow(vetroOra, SW_HIDE);
+        ShowWindow(icone, SW_HIDE);
+        if (onSyncExtVetro && extVetroVisible) {
+            onSyncExtVetro(0, 0, 0, 0);
+            extVetroVisible = false;
+        } else if (vetro && vetro != extVetro) {
+            ShowWindow(vetro, SW_HIDE);
+        }
+        ShowWindow(vetroStato, SW_HIDE); ShowWindow(vetroOra, SW_HIDE);
         nascondiSchede(); nascondiLauncher();
     }
 
@@ -654,12 +668,7 @@ public:
         if (appDaAggiornare) { aggiornaApp(); dirty = true; }
         if (vetroDaRiposizionare) posizionaVetri();
         aggiornaStato(false);
-        // cestino pieno o vuoto (ogni 2 s)
-        if (giroCestino++ % 4 == 0) {
-            SHQUERYRBINFO q{}; q.cbSize = sizeof(q);
-            const bool p = SUCCEEDED(SHQueryRecycleBinW(nullptr, &q)) && q.i64NumItems > 0;
-            if (p != cestinoPieno) { cestinoPieno = p; dirty = true; }
-        }
+        // Recycle Bin icon is not used in Project Valley's dock; avoid synchronous SHQueryRecycleBinW(nullptr) on UI thread.
         // appunti aperti: si aggiornano quando si copia qualcosa
         if (pannelloTipo == P_APPUNTI && !pChiusura && appunti::Cronologia::io().versione != versioneAppunti) {
             versioneAppunti = appunti::Cronologia::io().versione;
@@ -842,8 +851,18 @@ public:
         if (si == nascostoSchermoIntero) return;
         nascostoSchermoIntero = si;
         for (HWND h : {icone, vetro}) {
-            if (!si && h == vetro && GetPropW(h, VETRO_FUORI)) continue;   // (fuori dallo schermo: lo rimette aggiornaVetro)
-            ShowWindow(h, si ? SW_HIDE : SW_SHOWNOACTIVATE);
+            if (!si && h == vetro && h != extVetro && GetPropW(h, VETRO_FUORI)) continue;   // (fuori dallo schermo: lo rimette aggiornaVetro)
+            if (h == extVetro && onSyncExtVetro) {
+                if (si && extVetroVisible) {
+                    onSyncExtVetro(0, 0, 0, 0);
+                    extVetroVisible = false;
+                } else if (!si && !IsRectEmpty(&rettVetro)) {
+                    extVetroVisible = true;
+                    onSyncExtVetro(rettVetro.left, rettVetro.top, rettVetro.right - rettVetro.left, rettVetro.bottom - rettVetro.top);
+                }
+            } else {
+                ShowWindow(h, si ? SW_HIDE : SW_SHOWNOACTIVATE);
+            }
         }
         if (si) { nascondiSchede(); nascondiLauncher(); }
         if (!si) dirty = true;
@@ -868,7 +887,22 @@ public:
         return PtInRect(&f, c) ? lato : 0;
     }
 
-    // impostazioni: notch acceso o spento, e ora e data in fondo al dock, dopo il centro di controllo
+    // impostazioni: notch acceso o spento, media player in dock, e ora e data in fondo al dock
+    bool mostraMediaNelDock = true;
+    void impostaMediaNelDock(bool si) {
+        if (si == mostraMediaNelDock) return;
+        mostraMediaNelDock = si;
+        if (si) lettoreMedia.avvia();
+        else {
+            lettoreMedia.ferma();
+            branoMedia = musica::Brano{};
+            verBranoMedia = 0xFFFFFFFF;
+            risincronizzaMediaAlle = 0;
+            testaMusica = false;
+            firmaTesta = 0xFFFFFFFF;
+        }
+        dirty = true;
+    }
     void impostaNotch(bool si) { notch.abilita(si); dirty = true; }   // (spento: musica e timer nella testa del dock)
     // impostazione "Angoli": raggio del fondo (il vetro lo cambia raggio::riapplica), notch e capsule
     void impostaAngoli() { RAGGIO = raggio::vetro() * dpi; notch.aggiornaAngoli(); dirty = true; }
@@ -949,7 +983,7 @@ public:
         fondoScuro = 0.2126f * col.r + 0.7152f * col.g + 0.0722f * col.b < 0.55f;
         // il vetro acrilico sotto: chiaro o scuro come il colore (automatico: come il tema)
         BOOL s = coloreAuto ? temaScuro() : fondoScuro;
-        for (HWND v : {vetro, vetroStato, vetroOra}) if (v) DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &s, sizeof(s));
+        for (HWND v : {vetro, vetroStato, vetroOra}) if (v && v != extVetro) DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &s, sizeof(s));
         dirty = true;
     }
     void impostaMateriale(int blur, int op, int sat, int bordo) {
@@ -1026,6 +1060,14 @@ private:
     UINT statoBarraPrima = 0;
 public:
     bool barraSalvata = true;   // StatoBarra scritto nel registro (fluidwin.cpp): senza, la barra non va a scomparsa
+    HWND extVetro = nullptr;    // Optional external WinUI 3 DesktopAcrylicController HWND (managed by NextValleyDock)
+    std::function<void(int, int, int, int)> onSyncExtVetro;
+    bool extVetroVisible = false;
+    void portaIconeInCima() {
+        if (attivo && icone && !nascostoSchermoIntero) {
+            SetWindowPos(icone, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
 private:
 
     // ---- stato ----
@@ -1111,6 +1153,50 @@ private:
     ID2D1Bitmap* bTesta = nullptr; UINT versioneTesta = 0xFFFFFFFF;   // copertina del brano
     double ultimaMusica = -100;       // quando suonava l'ultima volta (in pausa resta qualche secondo)
     int periodoTesta = 0;             // TIMER_TESTA (ms, 0 spento): 60 con le barrette che ballano, 250 per i secondi del timer
+    musica::Lettore lettoreMedia;
+    musica::Brano branoMedia;
+    UINT verBranoMedia = 0xFFFFFFFF;
+    double risincronizzaMediaAlle = 0;
+    IDWriteTextFormat *fmtMediaTitolo = nullptr, *fmtMediaArtista = nullptr, *fmtMediaIcona = nullptr;
+
+    const musica::Brano& musicaCorrente() {
+        static const musica::Brano vuoto{};
+        if (!mostraMediaNelDock) return vuoto;
+        const UINT v = lettoreMedia.versione();
+        const bool resync = risincronizzaMediaAlle > 0 && adesso() >= risincronizzaMediaAlle;
+        if (v != verBranoMedia || resync) {
+            branoMedia = lettoreMedia.stato();
+            verBranoMedia = v;
+            if (resync) risincronizzaMediaAlle = 0;
+        }
+        return branoMedia;
+    }
+
+    void comandoMediaDock(int b) {
+        lettoreMedia.comando(b == 0 ? musica::Lettore::INDIETRO : b == 1 ? musica::Lettore::PLAY_PAUSA : musica::Lettore::AVANTI);
+        if (b == 1) {
+            branoMedia.suona = !branoMedia.suona;
+            risincronizzaMediaAlle = adesso() + 0.45;
+        }
+    }
+
+    static D2D1_COLOR_F accentoWin11(bool scuro) {
+        static D2D1_COLOR_F cachedDark = D2D1::ColorF(0x4C / 255.0f, 0xC2 / 255.0f, 1.0f, 1.0f);
+        static D2D1_COLOR_F cachedLight = D2D1::ColorF(0.0f, 0x67 / 255.0f, 0xC0 / 255.0f, 1.0f);
+        static ULONGLONG lastRead = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (!lastRead || now - lastRead > 2500) {
+            lastRead = now;
+            BYTE pal[32]{};
+            DWORD palSz = sizeof(pal);
+            if (RegGetValueW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                             L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &palSz) == ERROR_SUCCESS && palSz >= 20) {
+                cachedDark = D2D1::ColorF(pal[4 + 0] / 255.0f, pal[4 + 1] / 255.0f, pal[4 + 2] / 255.0f, 1.0f);
+                cachedLight = D2D1::ColorF(pal[16 + 0] / 255.0f, pal[16 + 1] / 255.0f, pal[16 + 2] / 255.0f, 1.0f);
+            }
+        }
+        return scuro ? cachedDark : cachedLight;
+    }
     bool autoNascondi = true;         // impostazione: il dock scende sotto le finestre ingrandite o che lo coprono
     int sfocatura = 52, opacita = 58, saturazione = 175, luceBordo = 18;
     vetrodock::Sfondo sfondoDock;
@@ -1118,7 +1204,7 @@ private:
     float contrastoCapsule() const { return std::clamp((90 - opacita) / 82.0f, 0.0f, 1.0f); }
     int latoIcone = 42;               // impostazione: lato delle icone a riposo, px a 100%
     int distanzaIcone = 6;            // impostazione: distanza fra le icone, px a 100% (GAP)
-    static constexpr float INGRANDITE = 66.0f / 42.0f;   // icone ingrandite dalla lente: proporzione fissa con quelle a riposo
+    static constexpr float INGRANDITE = 66.0f / 42.0f;   // full icon hover magnification
     bool coloreAuto = true, fondoScuro = false;           // impostazione: colore del fondo (vedi impostaColore)
     D2D1_COLOR_F coloreFondo{};
     bool spazioRiservato = false;     // impostazione: spazio riservato in basso (appbar)...
@@ -1237,6 +1323,7 @@ private:
     IDWriteFactory* fdw = nullptr; IDWriteTextFormat *testo = nullptr, *fmtOra = nullptr, *fmtData = nullptr;
     ID2D1SolidColorBrush* pennello = nullptr;
     ID2D1StrokeStyle* tratto = nullptr;   // estremi arrotondati, per i simboli
+    dockglass::NoiseBrush granaDock;
 
     // tema chiaro/scuro: 0 = sistema, 1 = chiaro, 2 = scuro (impostazione di Project Valley)
     static int& temaModo() { static int m = 0; return m; }
@@ -1256,15 +1343,19 @@ private:
 public:
     void impostaTema(int modo) {
         modo = std::clamp(modo, 0, 2);
-        if (temaModo() == modo) return;
+        const bool changed = (temaModo() != modo);
         temaModo() = modo;
         BOOL s = coloreAuto ? temaScuro(true) : fondoScuro;
-        for (HWND v : {vetro, vetroStato, vetroOra}) if (v) DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &s, sizeof(s));
-        dirty = true; pDirty = true; lDirty = true;
+        for (HWND v : {vetro, vetroStato, vetroOra}) if (v && v != extVetro) DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &s, sizeof(s));
+        if (changed) { dirty = true; pDirty = true; lDirty = true; }
     }
 private:
 
     HWND creaSfondoDock(HINSTANCE inst) {
+        if (extVetro && IsWindow(extVetro)) {
+            vetroComposto = false;
+            return extVetro;
+        }
         HWND h = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
                                  L"FluidWin.DockVetro", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
         if (h && sfondoDock.avvia(h)) {
@@ -1280,14 +1371,26 @@ private:
     }
 
     HWND creaVetro(HINSTANCE inst) {
-        HWND v = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+        HWND v = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                                  L"FluidWin.DockVetro", L"", WS_POPUP | WS_THICKFRAME, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
-        SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
+        if (!v) return nullptr;
         MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
         int tipo = 3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
         raggio::registra(v);   // angoli: quelli dell'impostazione "Angoli" (anche cambiandola dopo)
+        COLORREF noBorder = 0xFFFFFFFE; DwmSetWindowAttribute(v, 34 /* DWMWA_BORDER_COLOR */, &noBorder, sizeof(noBorder));
         BOOL niente = TRUE; DwmSetWindowAttribute(v, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
+        struct WinCompAttrData { DWORD attrib; PVOID data; SIZE_T cbData; };
+        using FnSetWCA = BOOL(WINAPI*)(HWND, WinCompAttrData*);
+        static FnSetWCA setWca = []() -> FnSetWCA {
+            HMODULE u32 = GetModuleHandleW(L"user32.dll");
+            return u32 ? (FnSetWCA)GetProcAddress(u32, "SetWindowCompositionAttribute") : nullptr;
+        }();
+        if (setWca) {
+            BOOL active = TRUE;
+            WinCompAttrData data{15 /* WCA_FORCE_ACTIVEWINDOW_APPEARANCE */, &active, sizeof(active)};
+            setWca(v, &data);
+        }
         return v;
     }
 
@@ -1344,11 +1447,14 @@ private:
         };
         // WinUI 3 / Windows 11 typography: Segoe UI Variable Text & Display
         const wchar_t *fTesto = L"Segoe UI Variable Text", *fTitoli = L"Segoe UI Variable Display";
+        const wchar_t *fPiccolo = L"Segoe UI Variable Small", *fIcone = L"Segoe Fluent Icons";
         {
             IDWriteFontCollection* sys = nullptr; fdw->GetSystemFontCollection(&sys, TRUE);
             auto esiste = [&](const wchar_t* n) { UINT32 i = 0; BOOL e = FALSE; if (sys) sys->FindFamilyName(n, &i, &e); return e == TRUE; };
             if (!esiste(fTesto)) fTesto = L"Segoe UI";
             if (!esiste(fTitoli)) fTitoli = fTesto;
+            if (!esiste(fPiccolo)) fPiccolo = fTesto;
+            if (!esiste(fIcone)) fIcone = L"Segoe MDL2 Assets";
             if (sys) sys->Release();
             if (registro) { char b[160]; snprintf(b, 160, "font: testo %ls, titoli %ls", fTesto, fTitoli); scrivi(b); }
             fontTesto = fTesto; fontTitoli = fTitoli;
@@ -1365,12 +1471,15 @@ private:
         sinistra(fTesto, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, &fmtVoce);
         sinistra(fTesto, DWRITE_FONT_WEIGHT_NORMAL, 11.5f, &fmtSotto);
         sinistra(fTesto, DWRITE_FONT_WEIGHT_MEDIUM, 13.0f, &fmtNotizia);   // titoli delle notizie: a capo, al massimo due righe
+        sinistra(fTesto, DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, &fmtMediaTitolo);
+        sinistra(fPiccolo, DWRITE_FONT_WEIGHT_NORMAL, 10.5f, &fmtMediaArtista);
+        formato(fIcone, DWRITE_FONT_WEIGHT_NORMAL, 12.0f, &fmtMediaIcona);
         formato(fTesto, DWRITE_FONT_WEIGHT_NORMAL, 11.0f, &fmtNome);
         if (!fontOk) return false;
         fmtNotizia->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP); fmtNotizia->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         fmtNotizia->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 17.0f * dpi, 13.5f * dpi);   // righe fisse: ne entrano esattamente due
         const DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        for (IDWriteTextFormat* f : {fmtNome, fmtSotto, fmtVoce, fmtNotizia}) {
+        for (IDWriteTextFormat* f : {fmtNome, fmtSotto, fmtVoce, fmtNotizia, fmtMediaTitolo, fmtMediaArtista}) {
             IDWriteInlineObject* punti = nullptr;
             if (SUCCEEDED(fdw->CreateEllipsisTrimmingSign(f, &punti))) { f->SetTrimming(&tr, punti); punti->Release(); }
         }
@@ -1436,14 +1545,16 @@ private:
         if (cl) return false;
         wchar_t c[64]; GetClassNameW(h, c, 64);
         if (!wcscmp(c, L"Shell_TrayWnd") || !wcscmp(c, L"Progman") || !wcscmp(c, L"WorkerW") ||
-            !wcscmp(c, L"FluidWin.DockIcone") || !wcscmp(c, L"FluidWin.DockVetro") || !wcscmp(c, L"Windows.UI.Core.CoreWindow")) return false;
+            !wcscmp(c, L"FluidWin.DockIcone") || !wcscmp(c, L"FluidWin.DockVetro") ||
+            !wcscmp(c, L"NextValley.DockAcrylicHost") || !wcscmp(c, L"Windows.UI.Core.CoreWindow")) return false;
         // Project Valley desktop shell components (top panel, dock) are part of the desktop, never dock apps
         wchar_t tit[128] = L"";
         const int titLen = GetWindowTextW(h, tit, 128);
         if (titLen > 0) {
             if (!wcscmp(tit, L"Project Valley Paneel") || !wcscmp(tit, L"Project Valley Panel") ||
                 !wcscmp(tit, L"Next Valley Paneel") || !wcscmp(tit, L"Next Valley Panel") ||
-                !wcscmp(tit, L"Project Valley Dock") || !wcscmp(tit, L"Next Valley Dock")) return false;
+                !wcscmp(tit, L"Project Valley Dock") || !wcscmp(tit, L"Next Valley Dock") ||
+                !wcscmp(tit, L"NextValley Backdrop")) return false;
         }
         // senza titolo di solito non e' una finestra d'app, ma con WS_EX_APPWINDOW la barra di Windows la mostra lo
         // stesso: alcune app (Mailbird, Avalonia) non danno un titolo alla finestra principale, e senza questa il dock
@@ -2217,8 +2328,12 @@ private:
             centroFoto = {float(r.right-r.left)*.5f,float(r.bottom-r.top)*.5f};
             offsetCentro = {centroFoto.x-presaFoto.x,centroFoto.y-presaFoto.y};
             latoFoto = lato; angolo = 0;
-            SetPropW(vetro,VETRO_FUORI,(HANDLE)1);
-            ShowWindow(vetro,SW_HIDE);
+            if (vetro == extVetro && onSyncExtVetro) {
+                if (extVetroVisible) { extVetroVisible = false; onSyncExtVetro(0, 0, 0, 0); }
+            } else if (vetro) {
+                SetPropW(vetro, VETRO_FUORI, (HANDLE)1);
+                ShowWindow(vetro, SW_HIDE);
+            }
             // Il ritaglio precedente appartiene alla finestra prima dell'ingrandimento.
             if (HRGN vuota = CreateRectRgn(0,0,0,0))
                 if (!SetWindowRgn(icone,vuota,FALSE)) DeleteObject(vuota);
@@ -2460,10 +2575,10 @@ private:
         // con un pannello del centro di controllo aperto (anche dal notch) il dock resta su; scende quando si chiude
         const bool giu = !presaDock && (spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu));
         if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
-        else movimento |= molla(yNascosto, velNascosto, 0, 340, 0.42);
+        else movimento |= molla(yNascosto, velNascosto, 0, 360, 0.92);
         const bool giuI = spostamento || (vuoleNascondersiI && !rivelatoI && nessunaScheda() && !dockSu);
         if (giuI) movimento |= molla(yNascostoI, velNascostoI, fuori, 260, 0.9);
-        else movimento |= molla(yNascostoI, velNascostoI, 0, 340, 0.42);
+        else movimento |= molla(yNascostoI, velNascostoI, 0, 360, 0.92);
         if (vuoleNascondersi && t <= rivelaFino) movimento = true;   // allo scadere della comparsa temporanea deve riscendere
 
         // ora e data in fondo al dock: si rimisurano solo quando cambia il testo (la larghezza entra nella disposizione)
@@ -2486,31 +2601,25 @@ private:
         const float sinistra = W / 2.0f - tot / 2.0f;
         const float yb = yBaseIcone();
 
-        // tirato dal mouse: il fondo si allunga un poco verso il puntatore e torna con una piccola oscillazione
-        double tx = 0, ty = 0;
-        if (mouseDentro && mouseSulDock) {
-            tx = std::clamp((mouseX - W / 2.0f) / (tot / 2 + PAD), -1.0f, 1.0f) * 7 * dpi;
-            ty = 5 * dpi;
-        }
-        movimento |= molla(tiroX, velTiroX, tx, 180, 0.38);
-        movimento |= molla(tiroY, velTiroY, ty, 180, 0.38);
+        // Keep pill horizontally/vertically steady instead of jelly-wobbling toward the cursor
+        tiroX = 0; velTiroX = 0;
+        tiroY = 0; velTiroY = 0;
 
         dc->BeginDraw();
         dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         piano();   // (il lato dello schermo: vedi base)
-        // fondo del dock, sopra al vetro acrilico e con la sua stessa forma. Mentre risale si allunga con la
-        // velocita' e all'arrivo si schiaccia un poco
-        const float allunga = (float)std::clamp(-velNascosto * 0.010, -3.0 * dpi, 7.0 * dpi);
+        const float allunga = 0.0f;
         const float baseT = std::round(yb - S - PAD - allunga), fondoB = std::round(yb + PAD);
         const float fondoL = std::round(sinistra - PAD + (float)std::min(0.0, tiroX));
         const float fondoR = std::round(sinistra + tot + PAD + (float)std::max(0.0, tiroX));
         const float fondoT = std::round(baseT - (float)tiroY);
-        const D2D1_COLOR_F tinta = !coloreAuto ? coloreFondo :
-            scuro ? D2D1::ColorF(0.075f, 0.082f, 0.098f) : D2D1::ColorF(0.953f, 0.953f, 0.953f);
+        const bool useExt = (extVetro && vetro == extVetro);
+        const D2D1_COLOR_F tinta = !coloreAuto ? coloreFondo : dockglass::taskbarTint(scuro);
+        const float dockOpacita = useExt ? 0.0f : (!coloreAuto ? (opacita / 100.0f) : dockglass::taskbarOpacity(scuro));
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
-        // (col centro o il launcher nati dal dock la tinta la mette il vetro composto, tintaCentro: qui sarebbe doppia)
-        if (!(centroDalDock || launcherDalDock) || !vetroComposto) vetrodock::disegnaSuperficie(dc, pennello, fis({fondoL, fondoT, fondoR, fondoB}), RAGGIO, dpi,
-                                    tinta, opacita / 100.0f, luceBordo / 100.0f);
+        // Genuine Windows 11 DesktopAcrylicController (when useExt) or Windows.UI.Composition + 1px Fluent 2 rounded stroke
+        if (!useExt && (!(centroDalDock || launcherDalDock) || !vetroComposto)) vetrodock::disegnaSuperficie(dc, pennello, fis({fondoL, fondoT, fondoR, fondoB}), RAGGIO, dpi,
+                                    tinta, dockOpacita, 0.15f, granaDock.get(dc, scuro));
         superficiePresa = fis({fondoL, fondoT, fondoR, fondoB});
         if (muoveDock) {
             const float cima = dim.empty() ? fondoT : std::min(fondoT,yb-*std::max_element(dim.begin(),dim.end()));
@@ -2528,6 +2637,7 @@ private:
         zonaDockL = fondoL; zonaDockR = fondoR;
 
         // icone (la trascinata per ultima, sopra le altre)
+        const HWND fg = GetForegroundWindow();
         const bool conTrascinata = trascinando && trascinata >= 0 && trascinata < (int)voci.size();
         for (size_t k = 0; k < voci.size(); k++) {
             const size_t i = !conTrascinata ? k : k < (size_t)trascinata ? k : k + 1 < voci.size() ? k + 1 : (size_t)trascinata;
@@ -2582,7 +2692,6 @@ private:
             piano();
             // Windows 11 Taskbar open/active app indicator pill under each icon
             if (!v.finestre.empty() || (v.avvio == AVVIO_CONTROLLO && !nessunaScheda()) || (v.avvio == AVVIO_LAUNCHER && lAperto && !lChiusura)) {
-                const HWND fg = GetForegroundWindow();
                 const bool attiva = (v.avvio == AVVIO_LAUNCHER && lAperto && !lChiusura) ||
                     std::any_of(v.finestre.begin(), v.finestre.end(), [&](HWND hw) { return hw == fg; });
                 if (attiva) {
@@ -2689,7 +2798,7 @@ private:
             etichettaVoluta = true;
         } else if (mouseDentro && inTesta(mouseX, mouseY) && tastoPremuto == -1 && nessunaScheda() && !ant.aperta()) {
             // testa: titolo e artista del brano, "Timer", o i segni accesi
-            const musica::Brano& br = notch.musicaOra();
+            const musica::Brano& br = musicaCorrente();
             if (dentro(rettMus, mouseX, mouseY)) {
                 etichettaTesto = br.titolo.empty() ? testi::t(L"Musica", L"Music") : br.artista.empty() ? br.titolo : br.titolo + L" · " + br.artista;
                 etichettaCx = (rettMus.left + rettMus.right) / 2;
@@ -2734,7 +2843,25 @@ private:
         const RECT rs = isola.right > isola.left ? rettFin(isola.left - 2, std::min(isola.top - 2, (float)H), isola.right + 2, (float)H) : RECT{};
         RECT re{};
         if (etichettaAlfa > 0.01) re = {(int)rettEtichetta.left - 2, (int)rettEtichetta.top - 2, (int)rettEtichetta.right + 2, (int)rettEtichetta.bottom + 2};
-        if (!EqualRect(&rd, &regioneDock) || !EqualRect(&rs, &regioneIsola) || !EqualRect(&re, &regioneEtichetta)) {
+        inMovimento = movimento || presaDock;
+        auto rectInside = [](const RECT& inner, const RECT& outer) {
+            if (IsRectEmpty(&inner)) return true;
+            return !IsRectEmpty(&outer) &&
+                   inner.left >= outer.left && inner.top >= outer.top &&
+                   inner.right <= outer.right && inner.bottom <= outer.bottom;
+        };
+        if (inMovimento) {
+            if (!rectInside(rd, regioneDock) || !rectInside(rs, regioneIsola) || !rectInside(re, regioneEtichetta)) {
+                const int padX = (int)std::ceil(24 * dpi), padY = (int)std::ceil(12 * dpi);
+                const RECT rdPad{std::max(0L, rd.left - padX), std::max(0L, rd.top - padY),
+                                 std::min((LONG)finW(), rd.right + padX), std::min((LONG)finH(), rd.bottom + padY)};
+                regioneDock = rdPad; regioneIsola = rs; regioneEtichetta = re;
+                HRGN rg = CreateRectRgnIndirect(&rdPad), ri = CreateRectRgnIndirect(&rs);
+                CombineRgn(rg, rg, ri, RGN_OR); DeleteObject(ri);
+                if (!IsRectEmpty(&re)) { HRGN rt = CreateRectRgnIndirect(&re); CombineRgn(rg, rg, rt, RGN_OR); DeleteObject(rt); }
+                SetWindowRgn(icone, rg, FALSE);
+            }
+        } else if (!EqualRect(&rd, &regioneDock) || !EqualRect(&rs, &regioneIsola) || !EqualRect(&re, &regioneEtichetta)) {
             regioneDock = rd; regioneIsola = rs; regioneEtichetta = re;
             HRGN rg = CreateRectRgnIndirect(&rd), ri = CreateRectRgnIndirect(&rs);
             CombineRgn(rg, rg, ri, RGN_OR); DeleteObject(ri);
@@ -2752,12 +2879,12 @@ private:
     // Ogni parte (tazzina, luna, musica, timer) entra ed esce con una molla senza rimbalzo (prima la larghezza cambiava
     // di colpo all'accendersi di un segno e il dock scattava)
     bool statoTesta(double t) {
-        const musica::Brano& br = notch.musicaOra();
+        const musica::Brano& br = musicaCorrente();
         if (br.c && br.suona) ultimaMusica = t;
         const bool fisso = notch.fisso();
-        // in pausa resta 8 s (e finche' ci sono sopra il mouse o un tasto premuto): pausa e ripresa non fanno ballare il dock
+        // Keep visible 10s after pausing (or while hovered/pressed) so brief pauses don't bounce the dock
         const bool sullaMusica = mouseDentro && testaMusica && dentro(rettMus, mouseX, mouseY);
-        testaMusica = !fisso && br.c && (br.suona || t - ultimaMusica < 8 || sullaMusica || (tastoPremuto >= 0 && tastoPremuto <= 2));
+        testaMusica = mostraMediaNelDock && br.c && (br.suona || t - ultimaMusica < 10.0 || sullaMusica || (tastoPremuto >= 0 && tastoPremuto <= 2));
         testaTimer = !fisso && comodita::timerAttivo();
         const bool sv = !fisso && comodita::sveglio(), si = !fisso && comodita::silenzio();
         if (sv && !testaSveglio) tSveglio = t;      // (comparsa: rimbalzo e onda)
@@ -2770,8 +2897,13 @@ private:
         entra(testaK, vTestaK, vuole);
         entra(pSv, vSv, testaSveglio); entra(pSi, vSi, testaSilenzio);
         entra(pMu, vMu, testaMusica); entra(pTi, vTi, testaTimer);
-        // allargamenti col mouse sopra (o con un tasto premuto), un poco piu' svelti
-        entra(kMus, vkMus, testaMusica && ((mouseDentro && dentro(rettMus, mouseX, mouseY)) || (tastoPremuto >= 0 && tastoPremuto <= 2)), 200);
+        // Horizontal dock keeps WinUI 3 transport controls always visible (kMus = 1); vertical dock expands on hover
+        if (lato < 2) {
+            if (testaMusica) { kMus = 1.0; vkMus = 0.0; }
+            else { kMus = 0.0; vkMus = 0.0; }
+        } else {
+            entra(kMus, vkMus, testaMusica && ((mouseDentro && dentro(rettMus, mouseX, mouseY)) || (tastoPremuto >= 0 && tastoPremuto <= 2)), 200);
+        }
         entra(kTim, vkTim, testaTimer && ((mouseDentro && dentro(rettTim, mouseX, mouseY)) || tastoPremuto == 3 || tastoPremuto == 4), 200);
         // scala con la lente del dock, come un'icona al suo posto: col mouse vicino cresce insieme alle icone
         scTesta = 1;
@@ -2817,7 +2949,14 @@ private:
         return anima;
     }
     // larghezze piene di musica e timer (con i tasti in proporzione all'allargamento), alla scala attuale
-    float larghezzaMusica() const { const float d = dpi * scTesta; return S * scTesta * 0.62f + 22 * d + (float)kMus * (3 * 26 + 6) * d; }
+    float larghezzaMusica() const {
+        const float d = dpi * scTesta;
+        if (lato < 2) {
+            const float q = S * scTesta * 0.76f;
+            return q + 8 * d + 114 * d + 6 * d + 3 * 26 * d;
+        }
+        return S * scTesta * 0.62f + 22 * d + (float)kMus * (3 * 26 + 6) * d;
+    }
     float cifreTimer() {   // larghezza del tempo a grandezza 1 (cifre a larghezza fissa mentre i secondi scorrono)
         std::wstring z = comodita::durata(comodita::timerResto());
         for (wchar_t& c : z) if (c >= L'0' && c <= L'9') c = L'0';
@@ -2830,13 +2969,13 @@ private:
     // (ogni 500 ms da aggiornaStato) brano, pausa, timer, segni o notch fisso cambiati, o pausa da piu' di 8 s
     UINT firmaTesta = 0xFFFFFFFF;
     bool testaCambiata() {
-        const musica::Brano& br = notch.musicaOra();
-        // anche col dock giu' (nessun disegno): gli 8 s della pausa contano da quando ha smesso davvero (R20261120-141156-S2)
+        const musica::Brano& br = musicaCorrente();
         if (br.c && br.suona) ultimaMusica = adesso();
-        const UINT f = (notch.fisso() ? 1u : 0u) | (br.c ? 2u : 0u) | (br.suona ? 4u : 0u) | (comodita::timerAttivo() ? 8u : 0u) |
-                       (comodita::sveglio() ? 16u : 0u) | (comodita::silenzio() ? 32u : 0u) | (br.versione << 6);
-        const bool scaduta = testaMusica && !br.suona && adesso() - ultimaMusica >= 8;
-        if (f == firmaTesta && !scaduta) return false;
+        const UINT f = (mostraMediaNelDock ? 1u : 0u) | (br.c ? 2u : 0u) | (br.suona ? 4u : 0u) | (comodita::timerAttivo() ? 8u : 0u) |
+                       (comodita::sveglio() ? 16u : 0u) | (comodita::silenzio() ? 32u : 0u) | (notch.fisso() ? 64u : 0u) | (br.versione << 7);
+        const bool scaduta = testaMusica && !br.suona && adesso() - ultimaMusica >= 10.0;
+        const bool resync = risincronizzaMediaAlle > 0 && adesso() >= risincronizzaMediaAlle;
+        if (f == firmaTesta && !scaduta && !resync) return false;
         firmaTesta = f;
         return true;
     }
@@ -2853,15 +2992,13 @@ private:
     }
     int tastoTestaIn(float x, float y) const {
         for (int i = 0; i < 5; i++) {
-            // (solo ad allargamento finito: prima i tasti stanno gia' al posto finale, oltre lo spazio concesso, e potevano
-            // finire sopra il timer, R20261120-145131-S1)
-            const bool vale = i <= 2 ? kMus > 0.98 : kTim > 0.98;
+            const bool vale = i <= 2 ? (lato < 2 ? pMu > 0.5 : kMus > 0.98) : kTim > 0.98;
             if (vale && sulTasto(tastoTesta[i], x, y)) return i;
         }
         return -1;
     }
     void premiTastoTesta(int b) {
-        if (b >= 0 && b <= 2) notch.comandoMusica(b);
+        if (b >= 0 && b <= 2) comandoMediaDock(b);
         else if (b == 3) comodita::aggiungiTimer(60000);
         else if (b == 4) comodita::fermaTimer();
         dirty = true;
@@ -2889,14 +3026,14 @@ private:
         if (a) a->Release();
     }
 
-    // un tasto rotondo della testa (evidenza col mouse sopra, piu' scuro premuto)
+    // WinUI 3 Fluent 2 button hover/press fill (4px corner radius)
     void fondoTasto(int i, bool scuro, float a) {
         const D2D1_RECT_F& r = tastoTesta[i];
         const bool sopraT = mouseDentro && sulTasto(r, mouseX, mouseY);
         if (!sopraT && tastoPremuto != i) return;
-        const float q = tastoPremuto == i ? 0.22f : 0.12f;
-        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, q * a) : D2D1::ColorF(0, 0, 0, q * 0.6f * a));
-        const float rr = (r.bottom - r.top) / 2;
+        const float q = scuro ? (tastoPremuto == i ? 0.045f : 0.085f) : (tastoPremuto == i ? 0.030f : 0.055f);
+        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, q * a) : D2D1::ColorF(0, 0, 0, q * a));
+        const float rr = 4.0f * dpi;
         dc->FillRoundedRectangle({r, rr, rr}, pennello);
     }
 
@@ -2908,30 +3045,29 @@ private:
         const float k = (float)std::clamp(testaK, 0.0, 1.0), cw = largTesta * k, sc = scTesta, d = dpi * sc, Ss = S * sc;
         const D2D1_RECT_F r = {x0, yb - Ss, x0 + cw, yb};
         rettTesta = r;
-        // separatore fra la testa e la prima icona
-        pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, 0.22f * k));
-        const float sx = x0 + cw + (GAP + 0.5f) * k;
-        dc->DrawLine({sx, yb - S * 0.85f}, {sx, yb - S * 0.15f}, pennello, 1.0f);
-        // capsula: fondo come ora e data in coda (solo col vetro trasparente), evidenza col mouse sopra
-        const float cy = (r.top + r.bottom) / 2, ph = Ss * 0.42f;
-        const D2D1_ROUNDED_RECT capsula = {{r.left, cy - ph, r.right, cy + ph}, std::min(10 * d, ph) * raggio::fattore(), std::min(10 * d, ph) * raggio::fattore()};
+        // Crisp 1px vertical hairline divider separating media card from dock icons
+        pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, (scuro ? 0.14f : 0.12f) * k));
+        const float sx = std::round(x0 + cw + (GAP + 0.5f) * k) + 0.5f;
+        dc->DrawLine({sx, yb - S * 0.82f}, {sx, yb - S * 0.18f}, pennello, 1.0f);
+        // WinUI 3 ControlFillColorDefault card + 1px ControlStrokeColorDefault border
+        const float cy = (r.top + r.bottom) / 2, ph = Ss * 0.44f;
+        const float cardRad = std::min(6.0f * d, ph) * raggio::fattore();
+        const D2D1_ROUNDED_RECT capsula = {{r.left, cy - ph, r.right, cy + ph}, cardRad, cardRad};
         const double e = verso(evTesta, (mouseDentro && inTesta(mouseX, mouseY)) ? 1.0 : 0.0, 0.05);
         bool anima = e != evTesta;
         evTesta = e;
         {
-            const float quanto = contrastoCapsule();
-            if (quanto > 0.02f) {
-                pennello->SetColor(scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, 0.5f * quanto * k) : D2D1::ColorF(1, 1, 1, 0.6f * quanto * k));
-                dc->FillRoundedRectangle(capsula, pennello);
-            }
-        }
-        if (e > 0.01) {
-            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.12f * (float)e * k) : D2D1::ColorF(1, 1, 1, 0.55f * (float)e * k));
+            const float hovMix = (float)e;
+            const float baseA = scuro ? (0.055f + 0.025f * hovMix) : (0.58f + 0.20f * hovMix);
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, baseA * k) : D2D1::ColorF(1, 1, 1, baseA * k));
             dc->FillRoundedRectangle(capsula, pennello);
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.085f * k) : D2D1::ColorF(0, 0, 0, 0.075f * k));
+            dc->DrawRoundedRectangle({{capsula.rect.left + 0.5f, capsula.rect.top + 0.5f, capsula.rect.right - 0.5f, capsula.rect.bottom - 0.5f}, cardRad, cardRad}, pennello, 1.0f);
         }
         // contenuti: entrano con la comparsa, tagliati alla capsula mentre si allarga
         dc->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        const D2D1_COLOR_F ink0 = scuro ? D2D1::ColorF(1, 1, 1, 0.92f * k) : D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.86f * k);
+        const D2D1_COLOR_F ink0 = scuro ? D2D1::ColorF(1, 1, 1, 0.95f * k) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.90f * k);
+        const D2D1_COLOR_F inkSub0 = scuro ? D2D1::ColorF(1, 1, 1, 0.66f * k) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.62f * k);
         float x = r.left + 10 * d, prima = 0;
         // segni: rimbalzo (scala con un poco di oltre) e un'onda che si allarga e sfuma, per 0,7 s dalla comparsa
         for (int i = 0; i < 2; i++) {
@@ -2959,73 +3095,95 @@ private:
             x += 12 * d * p * prima;
             const float x1 = x, largo = larghezzaMusica();
             const D2D1_COLOR_F ink = {ink0.r, ink0.g, ink0.b, ink0.a * p};
+            const D2D1_COLOR_F inkSub = {inkSub0.r, inkSub0.g, inkSub0.b, inkSub0.a * p};
+            D2D1_COLOR_F acc = accentoWin11(scuro);
+            acc.a *= k * p;
+            const musica::Brano& br = musicaCorrente();
+
             dc->PushAxisAlignedClip({x1, r.top, x1 + largo * p, r.bottom}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            const float q = Ss * 0.62f;
+            const float q = (lato < 2) ? (Ss * 0.76f) : (Ss * 0.62f);
+            const float covRad = 4.0f * d;
             const D2D1_RECT_F rc = {x, cy - q / 2, x + q, cy + q / 2};
-            dritto((rc.left + rc.right) / 2, cy);   // (copertina dritta)
+            dritto((rc.left + rc.right) / 2, cy);
             ID2D1BitmapBrush* bb = nullptr;
             if (bTesta && SUCCEEDED(dc->CreateBitmapBrush(bTesta, &bb)) && bb) {
                 const D2D1_SIZE_F bs = bTesta->GetSize();
                 bb->SetTransform(D2D1::Matrix3x2F::Scale(q / bs.width, q / bs.height) * D2D1::Matrix3x2F::Translation(rc.left, rc.top));
                 bb->SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                 bb->SetOpacity(k * p);
-                dc->FillRoundedRectangle({rc, q * 0.22f, q * 0.22f}, bb);
+                dc->FillRoundedRectangle({rc, covRad, covRad}, bb);
                 bb->Release();
-            } else {   // senza copertina: riquadro con una nota
-                pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.14f * k * p) : D2D1::ColorF(0, 0, 0, 0.10f * k * p));
-                dc->FillRoundedRectangle({rc, q * 0.22f, q * 0.22f}, pennello);
-                const float nx = (rc.left + rc.right) / 2, ny = cy;
+                pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.10f * k * p) : D2D1::ColorF(0, 0, 0, 0.08f * k * p));
+                dc->DrawRoundedRectangle({{rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f}, covRad, covRad}, pennello, 1.0f);
+            } else {
+                pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.09f * k * p) : D2D1::ColorF(0, 0, 0, 0.07f * k * p));
+                dc->FillRoundedRectangle({rc, covRad, covRad}, pennello);
                 pennello->SetColor(ink);
-                dc->FillEllipse({{nx - 2.5f * d, ny + 3.5f * d}, 2.6f * d, 2.1f * d}, pennello);
-                dc->DrawLine({nx, ny + 3.5f * d}, {nx, ny - 5.5f * d}, pennello, 1.3f * d);
-                dc->DrawLine({nx, ny - 5.5f * d}, {nx + 4 * d, ny - 3.5f * d}, pennello, 1.3f * d);
+                if (fmtMediaIcona) {
+                    const wchar_t note[2] = {L'\uE8D6', 0};
+                    dc->DrawText(note, 1, fmtMediaIcona, rc, pennello);
+                }
             }
             piano();
-            // barrette: ballano mentre suona, ferme e basse in pausa (come nel notch)
-            const musica::Brano& br = notch.musicaOra();
-            const float bx = rc.right + 8 * d, lb = 2.4f * d, passo = (14 * d - lb) / 3;
-            dritto(bx + 7 * d, cy);   // (barrette in piedi anche ai lati)
-            pennello->SetColor(ink);
-            for (int i = 0; i < 4; i++) {
-                float kb = 0.25f;
-                if (br.suona) kb = (float)(0.35 + 0.65 * std::fabs(std::sin(t * (5.1 + i * 1.7) + i * 1.3)));
-                const float hb = std::max(2.4f * d, 12 * d * kb);
-                dc->FillRoundedRectangle({{bx + i * passo, cy - hb / 2, bx + i * passo + lb, cy + hb / 2}, lb / 2, lb / 2}, pennello);
+
+            if (lato < 2) {
+                // Horizontal Windows 11 / WinUI 3 media card: artwork + title/artist + Prev/PlayPause/Next
+                const float infoL = rc.right + 8 * d;
+                const float infoW = 114 * d;
+                const float infoR = infoL + infoW;
+                const std::wstring titleStr = br.titolo.empty() ? std::wstring(testi::t(L"Musica", L"Music")) : br.titolo;
+                dritto((infoL + infoR) * 0.5f, cy, sc);
+                if (br.artista.empty()) {
+                    pennello->SetColor(ink);
+                    if (fmtMediaTitolo) dc->DrawText(titleStr.c_str(), (UINT32)titleStr.size(), fmtMediaTitolo, {infoL, cy - 10 * d, infoR, cy + 10 * d}, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                } else {
+                    pennello->SetColor(ink);
+                    if (fmtMediaTitolo) dc->DrawText(titleStr.c_str(), (UINT32)titleStr.size(), fmtMediaTitolo, {infoL, cy - 16 * d, infoR, cy + 1 * d}, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    float artL = infoL;
+                    if (br.suona) {
+                        pennello->SetColor(acc);
+                        for (int bi = 0; bi < 3; ++bi) {
+                            const float kb = (float)(0.35 + 0.65 * std::fabs(std::sin(t * (5.2 + bi * 1.9) + bi * 1.4)));
+                            const float bh = std::max(2.5f * d, 8.5f * d * kb);
+                            const float bx = infoL + bi * 3.5f * d;
+                            dc->FillRoundedRectangle({{bx, cy + 12.5f * d - bh, bx + 2.0f * d, cy + 12.5f * d}, 1.0f * d, 1.0f * d}, pennello);
+                        }
+                        artL += 14.0f * d;
+                    }
+                    pennello->SetColor(inkSub);
+                    if (fmtMediaArtista) dc->DrawText(br.artista.c_str(), (UINT32)br.artista.size(), fmtMediaArtista, {artL, cy + 1 * d, infoR, cy + 16 * d}, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                piano();
+                x = infoR + 6 * d;
+            } else {
+                // Vertical dock: compact accent equalizer bars
+                const float bx = rc.right + 8 * d, lb = 2.4f * d, passo = (14 * d - lb) / 3;
+                dritto(bx + 7 * d, cy);
+                pennello->SetColor(br.suona ? acc : inkSub);
+                for (int i = 0; i < 4; i++) {
+                    float kb = 0.25f;
+                    if (br.suona) kb = (float)(0.35 + 0.65 * std::fabs(std::sin(t * (5.1 + i * 1.7) + i * 1.3)));
+                    const float hb = std::max(2.4f * d, 12 * d * kb);
+                    dc->FillRoundedRectangle({{bx + i * passo, cy - hb / 2, bx + i * passo + lb, cy + hb / 2}, lb / 2, lb / 2}, pennello);
+                }
+                piano();
+                x = bx + 14 * d;
             }
-            piano();
-            x = bx + 14 * d;
-            // tasti (col mouse sopra): indietro, play/pausa, avanti; disegnati solo nello spazio gia' concesso
-            const float km = (float)std::clamp(kMus, 0.0, 1.0);
+
+            // WinUI 3 Segoe Fluent Icons transport buttons (Prev, Play/Pause, Next)
+            const float km = (lato < 2) ? 1.0f : (float)std::clamp(kMus, 0.0, 1.0);
             dc->PushAxisAlignedClip({x, r.top, x + km * (3 * 26 + 6) * d, r.bottom}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             for (int i = 0; i < 3; i++) {
-                const float tc = x + 6 * d + (13 + 26 * i) * d;
+                const float tc = x + (lato < 2 ? 0.0f : 6 * d) + (13 + 26 * i) * d;
                 tastoTesta[i] = {tc - 12 * d, cy - 12 * d, tc + 12 * d, cy + 12 * d};
                 if (km < 0.02f) continue;
                 fondoTasto(i, scuro, km * k * p);
-                dritto(tc, cy);   // (simboli dritti: ai lati i tasti stanno in colonna)
+                dritto(tc, cy, sc);
                 pennello->SetColor({ink.r, ink.g, ink.b, ink.a * km});
-                const float tr = 4.2f * d;
-                auto triangolo = [&](float ax, bool destra) {   // punta a destra o a sinistra
-                    ID2D1PathGeometry* g = nullptr; ID2D1GeometrySink* sk = nullptr;
-                    if (SUCCEEDED(f2d->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&sk))) {
-                        const float dx = destra ? tr : -tr;
-                        sk->BeginFigure({ax - dx, cy - tr}, D2D1_FIGURE_BEGIN_FILLED);
-                        sk->AddLine({ax + dx, cy}); sk->AddLine({ax - dx, cy + tr});
-                        sk->EndFigure(D2D1_FIGURE_END_CLOSED);
-                        if (SUCCEEDED(sk->Close())) dc->FillGeometry(g, pennello);
-                    }
-                    if (sk) sk->Release();
-                    if (g) g->Release();
-                };
-                if (i == 1) {
-                    if (br.suona) {   // pausa: due barre
-                        dc->FillRoundedRectangle({{tc - 4 * d, cy - 5 * d, tc - 1.3f * d, cy + 5 * d}, 1 * d, 1 * d}, pennello);
-                        dc->FillRoundedRectangle({{tc + 1.3f * d, cy - 5 * d, tc + 4 * d, cy + 5 * d}, 1 * d, 1 * d}, pennello);
-                    } else triangolo(tc + 1 * d, true);
-                } else {
-                    const bool destra = i == 2;
-                    triangolo(tc + (destra ? -2.5f : 2.5f) * d, destra);
-                    triangolo(tc + (destra ? 2.5f : -2.5f) * d, destra);
+                const wchar_t gl = (i == 0) ? L'\uE892' : (i == 2) ? L'\uE893' : (br.suona ? L'\uE769' : L'\uE768');
+                if (fmtMediaIcona) {
+                    const wchar_t gs[2] = {gl, 0};
+                    dc->DrawText(gs, 1, fmtMediaIcona, {tc - 12 * d, cy - 12 * d, tc + 12 * d, cy + 12 * d}, pennello);
                 }
                 piano();
             }
@@ -3900,37 +4058,58 @@ private:
         // (sotto i 16 px Windows lo allarga alla sua misura minima, 14 px misurati, verso l'altro schermo: nascosto)
         if (!IntersectRect(&nuovo, &pieno, &schermo) || nuovo.right - nuovo.left < 16 || nuovo.bottom - nuovo.top < 16) {
             ultimo = {};
-            if (IsWindowVisible(h)) {
+            if (h == extVetro && onSyncExtVetro) {
+                if (extVetroVisible) {
+                    extVetroVisible = false;
+                    onSyncExtVetro(0, 0, 0, 0);
+                }
+            } else if (IsWindowVisible(h)) {
                 SetPropW(h, VETRO_FUORI, (HANDLE)1);
                 SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
             }
             return;
         }
-        if (h == vetro && vetroComposto &&
-            !sfondoDock.imposta((float)sfocatura, saturazione / 100.0f, dpi, RAGGIO,
-                               pieno.right - pieno.left, pieno.bottom - pieno.top, pieno.left - nuovo.left, pieno.top - nuovo.top)) {
-            scrivi("vetro del dock: aggiornamento composizione fallito, uso acrilico di Windows");
-            const bool daMostrare = IsWindowVisible(h) || GetPropW(h, VETRO_FUORI);
-            sfondoDock.chiudi(); vetroComposto = false;
-            HWND acrilico = creaVetro(GetModuleHandleW(nullptr));
-            if (acrilico) {
-                DestroyWindow(h);
-                h = vetro = acrilico;
-                BOOL sc = coloreAuto ? temaScuro() : fondoScuro;
-                DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &sc, sizeof(sc));
-                if (daMostrare) SetPropW(h, VETRO_FUORI, (HANDLE)1);
-                ultimo = {};
+        if (h == extVetro && onSyncExtVetro) {
+            if (!EqualRect(&nuovo, &ultimo) || !extVetroVisible) {
+                ultimo = nuovo;
+                extVetroVisible = true;
+                onSyncExtVetro(nuovo.left, nuovo.top, nuovo.right - nuovo.left, nuovo.bottom - nuovo.top);
+                vetroDaRiposizionare = true;
+            }
+            return;
+        }
+        if (h == vetro && vetroComposto) {
+            const bool sc = coloreAuto ? temaScuro() : fondoScuro;
+            const auto lumCol = !coloreAuto ? coloreFondo : dockglass::taskbarTint(sc);
+            const float lumOp = dockglass::taskbarLumOpacity(sc);
+            if (!sfondoDock.imposta(dockglass::TASKBAR_BLUR, dockglass::TASKBAR_SAT, dpi, RAGGIO,
+                                    pieno.right - pieno.left, pieno.bottom - pieno.top,
+                                    pieno.left - nuovo.left, pieno.top - nuovo.top,
+                                    lumCol.r, lumCol.g, lumCol.b, lumOp)) {
+                scrivi("vetro del dock: aggiornamento composizione fallito, uso acrilico di Windows");
+                const bool daMostrare = IsWindowVisible(h) || GetPropW(h, VETRO_FUORI);
+                sfondoDock.chiudi(); vetroComposto = false;
+                HWND acrilico = creaVetro(GetModuleHandleW(nullptr));
+                if (acrilico) {
+                    DestroyWindow(h);
+                    h = vetro = acrilico;
+                    BOOL scImm = coloreAuto ? temaScuro() : fondoScuro;
+                    DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &scImm, sizeof(scImm));
+                    if (daMostrare) SetPropW(h, VETRO_FUORI, (HANDLE)1);
+                    ultimo = {};
+                }
             }
         }
         if (h == vetro && vetroComposto) {
-            const auto tinta = !coloreAuto ? coloreFondo : temaScuro() ? D2D1::ColorF(0.075f, 0.082f, 0.098f) : D2D1::ColorF(0.953f, 0.953f, 0.953f);
-            sfondoDock.tintaCentro(centroDalDock || launcherDalDock, tinta, opacita / 100.f, pieno.right-pieno.left, pieno.bottom-pieno.top);
+            const bool sc = temaScuro();
+            const auto tinta = !coloreAuto ? coloreFondo : dockglass::taskbarTint(sc);
+            sfondoDock.tintaCentro(centroDalDock || launcherDalDock, tinta, dockglass::taskbarOpacity(sc), pieno.right-pieno.left, pieno.bottom-pieno.top);
         }
         const bool rimetti = GetPropW(h, VETRO_FUORI) && attivo && !nascostoSchermoIntero;
         if (!EqualRect(&nuovo, &ultimo) || rimetti) {
             ultimo = nuovo;
             SetWindowPos(h, icone, nuovo.left, nuovo.top, nuovo.right - nuovo.left, nuovo.bottom - nuovo.top,
-                         SWP_NOACTIVATE | SWP_NOREDRAW | (rimetti ? SWP_SHOWWINDOW : 0));
+                         SWP_NOACTIVATE | SWP_NOREDRAW | (rimetti ? SWP_SHOWWINDOW : 0) | (h == extVetro ? SWP_ASYNCWINDOWPOS : 0));
             if (rimetti) RemovePropW(h, VETRO_FUORI);
             vetroDaRiposizionare = true;   // al prossimo timer si rimette in ordine anche la finestra delle icone
         }
@@ -3939,7 +4118,13 @@ private:
     void posizionaVetri() {
         vetroDaRiposizionare = false;
         SetWindowPos(icone, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        for (HWND v : {vetro, vetroStato, vetroOra}) SetWindowPos(v, icone, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        for (HWND v : {vetro, vetroStato, vetroOra}) {
+            if (v == extVetro && onSyncExtVetro) {
+                // Handled asynchronously on C# UI thread via aggiornaVetroSchermo + WM_NVD_RAISE_OVERLAYS
+            } else if (v) {
+                SetWindowPos(v, icone, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
         if (centroDalDock) { const int slot = slotCorrente; ordinaSchede(); usa(slot); }
         // launcher nato dal dock: sopra le icone e quindi sopra il vetro del dock che gli fa da fondo (senza, il vetro
         // sfocato finiva sopra il contenuto del launcher)
@@ -4891,7 +5076,7 @@ private:
                     d->tastoPremuto = -1;
                     if (b >= 0 && d->tastoTestaIn(x, y) == b) d->premiTastoTesta(b);
                     // sulla musica ma fuori dai tasti (copertina, titolo): l'app che sta riproducendo
-                    else if (b == -2 && d->testaMusica && dentro(d->rettMus, x, y) && d->tastoTestaIn(x, y) < 0) d->apriAppMusica(d->notch.musicaOra().aumid);
+                    else if (b == -2 && d->testaMusica && dentro(d->rettMus, x, y) && d->tastoTestaIn(x, y) < 0) d->apriAppMusica(d->musicaCorrente().aumid);
                     d->premuta = -1; d->statoPremuto = -1; d->dirty = true;
                     return 0;
                 }

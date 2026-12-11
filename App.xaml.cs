@@ -31,6 +31,7 @@ namespace NextValleyDock
                 m_window = new MainWindow();
                 WinUIEx.WindowExtensions.SetIcon(m_window, "Assets/Project-Valley-Logo.png");
                 m_window.Activate();
+                m_window.EnsurePanelVisibility();
 
                 // System tray is now handled natively by NextValleyFluidDock (zero Explorer DLL injection)
 
@@ -46,12 +47,20 @@ namespace NextValleyDock
 
         private void OnSettingChanged(object? sender, string settingName)
         {
-            if (settingName == "ShowDock" || settingName == "HideTaskbar")
+            if (settingName == "ShowDock" || settingName == "HideTaskbar" ||
+                settingName == "ShowTopPanel" || settingName == "UseNativeTopPanel")
             {
                 m_window?.DispatcherQueue.TryEnqueue(() => ApplyDockSettings());
+                Helpers.FluidDockService.Instance.NotifySettingsChanged();
             }
             else if (settingName.StartsWith("Dock", StringComparison.Ordinal) ||
                      settingName.StartsWith("Search", StringComparison.Ordinal) ||
+                     settingName.StartsWith("Panel", StringComparison.Ordinal) ||
+                     settingName == "ShowBatteryPercentage" ||
+                     settingName == "UseCustomTrayMenu" ||
+                     settingName == "UseCustomActionCenter" ||
+                     settingName == "Latitude" ||
+                     settingName == "Longitude" ||
                      settingName == "Theme" || settingName == "Language")
             {
                 Helpers.FluidDockService.Instance.NotifySettingsChanged();
@@ -62,27 +71,28 @@ namespace NextValleyDock
 
         private void ApplyDockSettings()
         {
-            if (Helpers.SettingsManager.ShowDock)
+            bool showDock = Helpers.SettingsManager.ShowDock;
+            bool needHost = showDock || (Helpers.SettingsManager.ShowTopPanel && Helpers.SettingsManager.UseNativeTopPanel);
+
+            if (needHost)
             {
                 IntPtr parentHwnd = m_window?.MessageHwnd ?? IntPtr.Zero;
-                Helpers.FluidDockService.Instance.Start(parentHwnd);
-
-                if (Helpers.SettingsManager.HideTaskbar)
-                {
-                    Helpers.TaskbarManager.Hide();
-                }
-                else if (!_isStartup)
-                {
-                    Helpers.TaskbarManager.Show();
-                }
+                IntPtr topBg = m_window?.TopPanelBackdropHwnd ?? IntPtr.Zero;
+                IntPtr dockBg = m_window?.DockBackdropHwnd ?? IntPtr.Zero;
+                Helpers.FluidDockService.Instance.Start(parentHwnd, topBg, dockBg);
             }
             else
             {
                 Helpers.FluidDockService.Instance.Stop();
-                if (!_isStartup)
-                {
-                    Helpers.TaskbarManager.Show();
-                }
+            }
+
+            if (showDock && Helpers.SettingsManager.HideTaskbar)
+            {
+                Helpers.TaskbarManager.Hide();
+            }
+            else if (!_isStartup)
+            {
+                Helpers.TaskbarManager.Show();
             }
 
             _isStartup = false;

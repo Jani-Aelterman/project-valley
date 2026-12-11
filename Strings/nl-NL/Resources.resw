@@ -202,4 +202,15 @@
   <data name="ResetSearchShortcutButton.ToolTipService.ToolTip" xml:space="preserve"><value>Standaard herstellen (Alt + Space)</value></data>
   <data name="SettingSearchEdgeGlow.Text" xml:space="preserve"><value>Randgloed (Copilot-stijl)</value></data>
   <data name="SettingSearchEdgeGlowDesc.Text" xml:space="preserve"><value>Toon een vloeiende lichtgolf en kleurrijke schermrandgloed in Microsoft Copilot-stijl wanneer de zoekbalk opent</value></data>
+  <data name="SettingDockMediaPlayer.Text" xml:space="preserve">
+    <value>Mediaspeler in dock</value>
+  </data>
+  <data name="SettingDockMediaPlayerDesc.Text" xml:space="preserve">
+    <value>Toon huidige muziek en mediabediening in WinUI 3-stijl in het dock</value>
+  </data>
+  <data name="SettingUseNativeTopPanel.Text" xml:space="preserve"><value>Native C++ Paneel</value></data>
+  <data name="SettingUseNativeTopPanelDesc.Text" xml:space="preserve"><value>Gebruik het herschreven C++ WinUI 3-bovenpaneel met modulaire indeling en directe integratie voor zoeken, systeemvak en actiecentrum</value></data>
+  <data name="HeaderPanelLayout.Text" xml:space="preserve"><value>Modulaire paneelindeling</value></data>
+  <data name="SettingPanelLayoutDesc.Text" xml:space="preserve"><value>Kies voor elke module of die links, in het midden, rechts of verborgen staat, en bepaal de volgorde.</value></data>
+  <data name="ResetPanelLayoutButton.Content" xml:space="preserve"><value>Standaardindeling herstellen</value></data>
 </root>

@@ -214,6 +214,29 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#2E7D32">
+                                <FontIcon Glyph="&#xE945;" Foreground="White" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Uid="SettingUseNativeTopPanel" FontSize="14"/>
+                                <TextBlock x:Uid="SettingUseNativeTopPanelDesc"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="UseNativeTopPanelToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                          OnContent="" OffContent="" Toggled="ToggleUseNativeTopPanel_Toggled"/>
+                        </Grid>
+                    </Border>
+
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#0078D7">
                                 <FontIcon Glyph="&#xE83F;" Foreground="White" FontSize="16"/>
                             </Border>
@@ -349,16 +372,26 @@
                         </Grid>
                     </Border>
 
-                    <Border CornerRadius="8"
-                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    <TextBlock x:Uid="HeaderPanelLayout" FontSize="13" FontWeight="SemiBold" Margin="2,14,0,6"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                    <Border x:Name="PanelLayoutCard" CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1" Padding="0,40" Margin="0,12">
-                        <StackPanel HorizontalAlignment="Center" Spacing="6">
-                            <FontIcon Glyph="&#xF142;" FontSize="28"
-                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                            <TextBlock x:Uid="MorePanelSettings"
-                                       HorizontalAlignment="Center"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                            BorderThickness="1" Padding="16,14" Margin="0,2">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Uid="SettingPanelLayoutDesc" Grid.Column="0" FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
+                                           VerticalAlignment="Center"/>
+                                <Button x:Name="ResetPanelLayoutButton" x:Uid="ResetPanelLayoutButton" Grid.Column="1"
+                                        Click="ResetPanelLayoutButton_Click"/>
+                            </Grid>
+                            <StackPanel x:Name="PanelModulesList" Spacing="8"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -495,6 +528,26 @@
                                 </StackPanel>
                                 <ToggleSwitch x:Name="DockMultiMonitorToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
                                               OnContent="" OffContent="" Toggled="DockMultiMonitorToggle_Toggled"/>
+                            </Grid>
+
+                            <MenuFlyoutSeparator/>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#8E24AA">
+                                    <FontIcon Glyph="&#xE8D6;" Foreground="White" FontSize="16"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock x:Uid="SettingDockMediaPlayer" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingDockMediaPlayerDesc"
+                                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DockShowMediaPlayerToggle" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" MinWidth="0"
+                                              OnContent="" OffContent="" Toggled="DockShowMediaPlayerToggle_Toggled"/>
                             </Grid>
                         </StackPanel>
                     </Border>

@@ -149,6 +149,20 @@ inline const wchar_t* olandese(const wchar_t* en) {
         {L"Task Manager", L"Taakbeheer"},
         {L"Empty", L"Leeg"},
         {L"Open Downloads", L"Downloads openen"},
+        {L"Search", L"Zoeken"},
+        {L"Sunny", L"Zonnig"},
+        {L"Mostly sunny", L"Overwegend zonnig"},
+        {L"Partly cloudy", L"Half bewolkt"},
+        {L"Overcast", L"Bewolkt"},
+        {L"Fog", L"Mist"},
+        {L"Drizzle", L"Motregen"},
+        {L"Rain", L"Regen"},
+        {L"Snow", L"Sneeuw"},
+        {L"Showers", L"Buien"},
+        {L"Snow showers", L"Sneeuwbuien"},
+        {L"Thunderstorm", L"Onweer"},
+        {L"Weather", L"Weer"},
+        {L"Desktop", L"Bureaublad"},
     };
     const auto it = m.find(std::wstring_view(en));
     return it != m.end() ? it->second : en;
