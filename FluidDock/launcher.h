@@ -78,8 +78,9 @@ inline auto Motore::sorgenteIcona(const Voce& v) -> std::wstring {
     if (v.avvio == AVVIO_PILA) return cartellaDownload();   // l'icona della cartella Download
     if (!v.pacchetto.empty()) return v.pacchetto;             // app di pacchetto fissata (vedi Voce::pacchetto)
     if (!v.ripiego.empty()) return v.ripiego;                 // Squirrel, versione cancellata (vedi Voce::ripiego)
+    if (!v.iconaFonte.empty()) return v.iconaFonte;           // icona finestra per PWA senza collegamento
     if (v.iconaRotta && !v.exe.empty() && GetFileAttributesW(v.exe.c_str()) != INVALID_FILE_ATTRIBUTES) return v.exe;   // (vedi Voce::iconaRotta)
-    return v.fissata ? v.avvio : (v.avvio.rfind(L"shell:AppsFolder\\", 0) == 0 ? v.avvio : v.exe);
+    return !v.avvio.empty() ? v.avvio : v.exe;
 }
 
 // le icone arrivate dal thread diventano bitmap (veloce) e vanno a chi le aspetta: true se ne e' arrivata qualcuna
@@ -92,7 +93,14 @@ inline auto Motore::raccogliIcone() -> bool {
         ID2D1Bitmap1* b = ip.ok ? bitmapDaPixel(ip.w, ip.h, ip.px) : nullptr;
         bool presa = false;
         if (ip.lato == 256) {          // dock
-            for (auto& v : voci) if (!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_CONTROLLO && sorgenteIcona(v) == ip.percorso) { v.icona = b; presa = true; dirty = true; break; }
+            for (auto& v : voci) if (!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_CONTROLLO && sorgenteIcona(v) == ip.percorso) {
+                if (b) { v.icona = b; presa = true; dirty = true; }
+                else if (ip.percorso.rfind(L"*hwnd:", 0) == 0) {
+                    v.iconaFonte.clear();
+                    chiediIcona(sorgenteIcona(v), 256);
+                }
+                break;
+            }
             // (si potra' richiedere: l'app puo' chiudersi e riaprirsi; se e' fallita si riprova al prossimo aggiornamento)
             iconeChieste.erase(chiaveIcona(ip.percorso, ip.lato));
         } else if (ip.lato == 128) {   // app in background (se non c'e', la piccola foto salvata da Windows)
@@ -669,6 +677,13 @@ inline auto Motore::aggiungiAlDock(const std::wstring& nome, const std::wstring&
     for (auto& c : n) if (wcschr(L"\\/:*?\"<>|", c)) c = L'_';
     const std::wstring file = std::wstring(cart) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\" + n + L".lnk";
     if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) return;   // gia' nel dock
+    if (endsWithI(avvio, L".lnk") && GetFileAttributesW(avvio.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (CopyFileW(avvio.c_str(), file.c_str(), TRUE)) {
+            appDaAggiornare = true;
+            if (registro) { char b[200]; snprintf(b, 200, "aggiunta al dock (.lnk): %ls", n.c_str()); scrivi(b); }
+            return;
+        }
+    }
     IShellLinkW* sl = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return;
     bool ok = false;

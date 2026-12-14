@@ -133,6 +133,7 @@ struct Voce {
     // aprire e da cui prendere l'icona al posto del collegamento
     std::wstring ripiego;
     std::wstring argomenti;    // del collegamento: per riconoscere i doppi veri e per aprire il ripiego (R20261121-230321-S1, S3)
+    std::wstring iconaFonte;   // sorgente icona alternativa (es. *hwnd:<handle> per PWA senza collegamento)
     // il collegamento indica come icona un file che non c'e' piu' (Chromium e Brave usano un .ico del profilo, che
     // sparisce cambiando o togliendo il profilo): la shell dava l'icona generica di Windows. L'icona si prende dall'exe
     bool iconaRotta = false;
@@ -276,8 +277,9 @@ static bool fissateWindows(std::vector<FissataWindows>& out) {
     return true;   // (finita senza 0xFF: si tiene quello che c'era)
 }
 
-// exe di un'app di pacchetto senza la versione: "...\windowsapps\msteams_26276.513_x64__8wekyb3d8bbwe\ms-teams.exe"
-// -> "...\windowsapps\msteams__8wekyb3d8bbwe\ms-teams.exe" (nome e editore restano). Le altre restano come sono
+// Normalizza il percorso exe eliminando la sottocartella di versione:
+// - app di pacchetto WindowsApps: "...\windowsapps\msteams_26276.513_x64__8wekyb3d8bbwe\ms-teams.exe" -> "...\windowsapps\msteams__8wekyb3d8bbwe\ms-teams.exe"
+// - launcher Squirrel / Velopack ("...\app\app-1.27.4\app.exe" o "...\app\current\app.exe") -> "...\app\app.exe"
 static std::wstring senzaVersione(const std::wstring& exe) {
     const size_t p = exe.find(L"\\windowsapps\\");
     if (p == std::wstring::npos) return exe;
@@ -288,18 +290,200 @@ static std::wstring senzaVersione(const std::wstring& exe) {
     return exe.substr(0, u) + exe.substr(e);
 }
 
-// la finestra con questo eseguibile e' dell'app 'voce' (stesso exe, anche di un'altra versione se e' un'app di
-// pacchetto, o la versione di Squirrel che il collegamento apre)
+static std::wstring normalizzaExe(const std::wstring& exe) {
+    if (exe.empty()) return exe;
+    if (exe.find(L"\\windowsapps\\") != std::wstring::npos) return senzaVersione(exe);
+    const size_t slash = exe.find_last_of(L'\\');
+    if (slash != std::wstring::npos && slash > 1) {
+        const size_t prev = exe.find_last_of(L'\\', slash - 1);
+        if (prev != std::wstring::npos) {
+            const std::wstring dir = exe.substr(prev + 1, slash - prev - 1);
+            const bool isAppVer = dir.size() > 4 && !dir.compare(0, 4, L"app-") && iswdigit(dir[4]);
+            if (isAppVer || dir == L"current") {
+                return exe.substr(0, prev) + exe.substr(slash);
+            }
+        }
+    }
+    return exe;
+}
+
+// la finestra con questo eseguibile e' dell'app 'voce' (stesso exe, anche attraverso versioni MSIX o stub Squirrel/Velopack)
 static bool stessoExe(const std::wstring& voce, const std::wstring& prima, const std::wstring& dopo, const std::wstring& exe) {
     if (!voce.empty() && voce == exe) return true;
-    if (!voce.empty() && voce.find(L"\\windowsapps\\") != std::wstring::npos && senzaVersione(voce) == senzaVersione(exe)) return true;
+    if (!voce.empty() && normalizzaExe(voce) == normalizzaExe(exe)) return true;
     if (prima.empty() || exe.size() <= prima.size() + dopo.size()) return false;
     if (exe.compare(0, prima.size(), prima) || exe.compare(exe.size() - dopo.size(), dopo.size(), dopo)) return false;
     // in mezzo solo la versione, senza altre cartelle
     return exe.find(L'\\', prima.size()) == exe.size() - dopo.size();
 }
 
-// AppUserModelID di una finestra (come la raggruppa la barra di Windows)
+static bool endsWithI(const std::wstring& s, const wchar_t* suffix) {
+    const size_t sl = wcslen(suffix);
+    return s.size() >= sl && !_wcsicmp(s.c_str() + s.size() - sl, suffix);
+}
+
+static bool isMultiAppHost(const std::wstring& exeLower) {
+    return endsWithI(exeLower, L"\\applicationframehost.exe") ||
+           endsWithI(exeLower, L"\\firefoxpwa.exe") ||
+           endsWithI(exeLower, L"\\firefox.exe") ||
+           endsWithI(exeLower, L"\\chrome.exe") ||
+           endsWithI(exeLower, L"\\chrome_proxy.exe") ||
+           endsWithI(exeLower, L"\\msedge.exe") ||
+           endsWithI(exeLower, L"\\msedge_proxy.exe") ||
+           endsWithI(exeLower, L"\\chromium.exe") ||
+           endsWithI(exeLower, L"\\brave.exe") ||
+           endsWithI(exeLower, L"\\vivaldi.exe") ||
+           endsWithI(exeLower, L"\\opera.exe");
+}
+
+static bool isPwaAumid(const std::wstring& id) {
+    if (id.empty()) return false;
+    const std::wstring l = minuscolo(id);
+    return l.rfind(L"filips.firefoxpwa.", 0) == 0 || l.find(L"_crx_") != std::wstring::npos;
+}
+
+static std::wstring derivePwaAumid(const std::wstring& exeLower, const std::wstring& args) {
+    if (endsWithI(exeLower, L"\\firefoxpwa.exe")) {
+        const std::wstring la = minuscolo(args);
+        const size_t pos = la.find(L"site launch ");
+        if (pos != std::wstring::npos) {
+            size_t s = pos + 12;
+            while (s < args.size() && (args[s] == L' ' || args[s] == L'"')) s++;
+            size_t e = s;
+            while (e < args.size() && args[e] != L' ' && args[e] != L'"') e++;
+            if (e > s) return L"filips.firefoxpwa." + args.substr(s, e - s);
+        }
+    }
+    return L"";
+}
+
+static std::wstring extractCrxAppId(const std::wstring& s) {
+    const std::wstring ls = minuscolo(s);
+    for (const wchar_t* tag : {L"_crx_", L"--app-id="}) {
+        const size_t tlen = wcslen(tag);
+        const size_t pos = ls.find(tag);
+        if (pos != std::wstring::npos) {
+            size_t b = pos + tlen;
+            while (b < s.size() && (s[b] == L'"' || s[b] == L' ')) b++;
+            size_t e = b;
+            while (e < s.size() && s[e] != L' ' && s[e] != L'"' && s[e] != L'!' && s[e] != L'\\') e++;
+            if (e > b) return ls.substr(b, e - b);
+        }
+    }
+    return L"";
+}
+
+static void scanStartMenuDir(const std::wstring& dir, int depth,
+                             std::unordered_map<std::wstring, std::wstring>& aumidToExe,
+                             std::unordered_map<std::wstring, std::wstring>& exeToAumid,
+                             std::unordered_map<std::wstring, std::wstring>& aumidToLnk,
+                             std::unordered_map<std::wstring, std::wstring>& crxToLnk) {
+    if (depth > 4) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE fh = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (fh == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        const std::wstring full = dir + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                scanStartMenuDir(full, depth + 1, aumidToExe, exeToAumid, aumidToLnk, crxToLnk);
+            }
+            continue;
+        }
+        if (!endsWithI(full, L".lnk")) continue;
+        const std::wstring fnLower = minuscolo(fd.cFileName);
+        const bool isUninstall = fnLower.find(L"uninstall") != std::wstring::npos;
+
+        IShellLinkW* sl = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl))) || !sl) continue;
+        IPersistFile* pf = nullptr;
+        if (SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Load(full.c_str(), STGM_READ))) {
+            std::wstring exe, args, aumid;
+            bool iconaRotta = false;
+            wchar_t dest[MAX_PATH] = L"";
+            if (SUCCEEDED(sl->GetPath(dest, MAX_PATH, nullptr, SLGP_RAWPATH)) && dest[0]) {
+                const DWORD serve = ExpandEnvironmentStringsW(dest, nullptr, 0);
+                std::wstring esp(serve ? serve : 1, L'\0');
+                const DWORD fatti = serve ? ExpandEnvironmentStringsW(dest, esp.data(), serve) : 0;
+                esp.resize(fatti && fatti <= serve ? fatti - 1 : 0);
+                exe = minuscolo(esp.empty() ? std::wstring(dest) : esp);
+            }
+            wchar_t arg[1024] = L"";
+            if (SUCCEEDED(sl->GetArguments(arg, 1024)) && arg[0]) args = arg;
+            wchar_t ic[MAX_PATH] = L""; int ii = 0;
+            if (SUCCEEDED(sl->GetIconLocation(ic, MAX_PATH, &ii)) && ic[0]) {
+                wchar_t icEsp[MAX_PATH] = L"";
+                const DWORD k = ExpandEnvironmentStringsW(ic, icEsp, MAX_PATH);
+                iconaRotta = k && k <= MAX_PATH && GetFileAttributesW(icEsp) == INVALID_FILE_ATTRIBUTES;
+            }
+            if (endsWithI(exe, L"\\update.exe")) {
+                std::wstring sqP, sqD;
+                if (exeSquirrel(exe, args, sqP, sqD) && sqP.size() > 4) {
+                    exe = sqP.substr(0, sqP.size() - 4) + sqD.substr(1);
+                }
+            }
+            IPropertyStore* ps = nullptr;
+            if (SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&ps)))) {
+                PROPVARIANT pv; PropVariantInit(&pv);
+                if (SUCCEEDED(ps->GetValue(PKEY_AppUserModel_ID, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal) aumid = pv.pwszVal;
+                PropVariantClear(&pv);
+                ps->Release();
+            }
+            if (aumid.empty() && !exe.empty()) aumid = derivePwaAumid(exe, args);
+            if (!aumid.empty() && !iconaRotta && !isUninstall) {
+                const std::wstring la = minuscolo(aumid);
+                if (aumidToLnk.find(la) == aumidToLnk.end()) aumidToLnk[la] = full;
+                const std::wstring crxA = extractCrxAppId(aumid);
+                if (!crxA.empty() && crxToLnk.find(crxA) == crxToLnk.end()) crxToLnk[crxA] = full;
+            }
+            if (!args.empty() && !iconaRotta && !isUninstall) {
+                const std::wstring crx = extractCrxAppId(args);
+                if (!crx.empty() && crxToLnk.find(crx) == crxToLnk.end()) crxToLnk[crx] = full;
+            }
+            if (!aumid.empty() && !exe.empty()) {
+                const std::wstring la = minuscolo(aumid);
+                auto it = aumidToExe.find(la);
+                if (it == aumidToExe.end() || GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    aumidToExe[la] = exe;
+                }
+                if (!isMultiAppHost(exe)) {
+                    const std::wstring ne = normalizzaExe(exe);
+                    if (exeToAumid.find(ne) == exeToAumid.end()) {
+                        exeToAumid[ne] = aumid;
+                    }
+                }
+            }
+        }
+        if (pf) pf->Release();
+        sl->Release();
+    } while (FindNextFileW(fh, &fd));
+    FindClose(fh);
+}
+
+static void scanStartMenuShortcuts(std::unordered_map<std::wstring, std::wstring>& aumidToExe,
+                                   std::unordered_map<std::wstring, std::wstring>& exeToAumid,
+                                   std::unordered_map<std::wstring, std::wstring>& aumidToLnk,
+                                   std::unordered_map<std::wstring, std::wstring>& crxToLnk) {
+    aumidToExe.clear();
+    exeToAumid.clear();
+    aumidToLnk.clear();
+    crxToLnk.clear();
+    for (int csidl : {CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS}) {
+        wchar_t dir[MAX_PATH] = L"";
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, csidl, nullptr, 0, dir)) && dir[0]) {
+            scanStartMenuDir(dir, 0, aumidToExe, exeToAumid, aumidToLnk, crxToLnk);
+        }
+    }
+    wchar_t desk[MAX_PATH] = L"";
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk)) && desk[0]) {
+        scanStartMenuDir(desk, 4, aumidToExe, exeToAumid, aumidToLnk, crxToLnk);
+    }
+}
+
+// AppUserModelID di una finestra (come la raggruppa la barra di Windows):
+// prima l'AUMID esplicito della finestra (PWA, profili browser), poi l'AUMID del pacchetto MSIX/Store del processo
+// (Outlook, Files, Spotify, app WinUI 3 / Desktop Bridge che non girano dentro ApplicationFrameHost)
 static std::wstring aumidFinestra(HWND h) {
     std::wstring r;
     IPropertyStore* ps = nullptr;
@@ -307,6 +491,24 @@ static std::wstring aumidFinestra(HWND h) {
         PROPVARIANT v; PropVariantInit(&v);
         if (SUCCEEDED(ps->GetValue(PKEY_AppUserModel_ID, &v)) && v.vt == VT_LPWSTR && v.pwszVal) r = v.pwszVal;
         PropVariantClear(&v); ps->Release();
+    }
+    if (r.empty()) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid) {
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp) {
+                UINT32 n = 0;
+                if (GetApplicationUserModelId(hp, &n, nullptr) == ERROR_INSUFFICIENT_BUFFER && n > 1) {
+                    std::wstring s(n, L'\0');
+                    if (GetApplicationUserModelId(hp, &n, s.data()) == ERROR_SUCCESS) {
+                        s.resize(wcslen(s.c_str()));
+                        r = std::move(s);
+                    }
+                }
+                CloseHandle(hp);
+            }
+        }
     }
     return r;
 }
@@ -772,7 +974,7 @@ public:
         const std::wstring exe = exeProcesso(h), id = aumidFinestra(h);
         for (size_t k = 0; k < lanci.size(); k++) {
             const Lancio& l = lanci[k];
-            if (!(stessoExe(l.exe, l.sqPrima, l.sqDopo, exe) || (!l.aumid.empty() && l.aumid == id))) continue;
+            if (!(stessoExe(l.exe, l.sqPrima, l.sqDopo, exe) || (!l.aumid.empty() && !id.empty() && !_wcsicmp(l.aumid.c_str(), id.c_str())))) continue;
             const std::wstring c = l.chiave;
             lanci.erase(lanci.begin() + k);
             for (size_t i = 0; i < voci.size(); i++) if (!voci[i].uscente && chiave(voci[i]) == c) return rettIcona(i, out);
@@ -1497,8 +1699,65 @@ private:
     }
 
     // ---- icone ----
+    static bool pixelIconaFinestra(HWND hw, int& w, int& h, std::vector<UINT>& px) {
+        if (!IsWindow(hw)) return false;
+        HICON hi = nullptr;
+        DWORD_PTR res = 0;
+        if (SendMessageTimeoutW(hw, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res) && res) hi = (HICON)res;
+        if (!hi && SendMessageTimeoutW(hw, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res) && res) hi = (HICON)res;
+        if (!hi) hi = (HICON)GetClassLongPtrW(hw, GCLP_HICON);
+        if (!hi) hi = (HICON)GetClassLongPtrW(hw, GCLP_HICONSM);
+        if (!hi) return false;
+        ICONINFO ii{};
+        if (!GetIconInfo(hi, &ii)) return false;
+        if (!ii.hbmColor) {
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+            return false;
+        }
+        BITMAP bm{};
+        GetObject(ii.hbmColor, sizeof(bm), &bm);
+        w = bm.bmWidth; h = bm.bmHeight;
+        if (w <= 0 || h <= 0) {
+            DeleteObject(ii.hbmColor);
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+            return false;
+        }
+        px.assign((size_t)w * h, 0);
+        BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        HDC scr = GetDC(nullptr);
+        const int got = GetDIBits(scr, ii.hbmColor, 0, h, px.data(), &bi, DIB_RGB_COLORS);
+        bool alfa = false;
+        if (got) {
+            for (UINT p : px) if (p >> 24) { alfa = true; break; }
+            if (!alfa && ii.hbmMask) {
+                std::vector<UINT> mask((size_t)w * h, 0);
+                if (GetDIBits(scr, ii.hbmMask, 0, h, mask.data(), &bi, DIB_RGB_COLORS)) {
+                    for (size_t i = 0; i < px.size(); i++) {
+                        const UINT a = (mask[i] & 0x00FFFFFF) ? 0u : 255u;
+                        px[i] = (a << 24) | (px[i] & 0x00FFFFFF);
+                    }
+                    alfa = true;
+                }
+            }
+        }
+        ReleaseDC(nullptr, scr);
+        DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        if (!got) return false;
+        for (UINT& p : px) {
+            UINT a = alfa ? (p >> 24) : 255;
+            UINT r = ((p >> 16) & 255) * a / 255, g = ((p >> 8) & 255) * a / 255, b = (p & 255) * a / 255;
+            p = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        return true;
+    }
+
     // pixel dell'icona (premoltiplicati), senza Direct2D: si puo' chiamare anche da un altro thread
     static bool pixelIcona(const std::wstring& percorso, int lato, int& w, int& h, std::vector<UINT>& px) {
+        if (percorso.rfind(L"*hwnd:", 0) == 0) {
+            HWND hw = (HWND)(uintptr_t)_wcstoui64(percorso.c_str() + 6, nullptr, 10);
+            return pixelIconaFinestra(hw, w, h, px);
+        }
         IShellItemImageFactory* fab = nullptr;
         if (FAILED(SHCreateItemFromParsingName(percorso.c_str(), nullptr, IID_PPV_ARGS(&fab)))) return false;
         HBITMAP hb = nullptr;
@@ -1573,7 +1832,12 @@ private:
         return true;
     }
 
-    static std::wstring chiave(const Voce& v) { return (v.exe.empty() || v.avvio.rfind(L"shell:", 0) == 0) ? v.avvio : v.exe; }
+    static std::wstring chiave(const Voce& v) {
+        if (!v.aumid.empty() && (v.exe.empty() || v.avvio.rfind(L"shell:", 0) == 0 || isMultiAppHost(v.exe) || isPwaAumid(v.aumid))) {
+            return minuscolo(v.aumid);
+        }
+        return (v.exe.empty() || v.avvio.rfind(L"shell:", 0) == 0) ? v.avvio : v.exe;
+    }
     // cosa apre il clic: il pacchetto (collegamento dello Store vecchio), l'exe di adesso (Squirrel, versione
     // cancellata) o il collegamento
     static const std::wstring& daAprire(const Voce& v) { return !v.pacchetto.empty() ? v.pacchetto : !v.ripiego.empty() ? v.ripiego : v.avvio; }
@@ -1589,6 +1853,7 @@ private:
 
     // cache di aggiornaApp (gira a ogni cambio di primo piano)
     std::vector<Voce> fissateCache;                 // le app fissate (senza icone ne' finestre)
+    std::unordered_map<std::wstring, std::wstring> startAumidToExe, startExeToAumid, startAumidToLnk, startCrxToLnk;
     ULONGLONG fissateT = 0, fissateTBand = 0; double fissateLette = -1e9; bool fissateOk = false;
 public:
     // diagnostica delle app fissate (ultima lettura): lista di Windows letta, voci per tipo, scartate
@@ -1596,6 +1861,7 @@ public:
 private:
     std::unordered_map<HWND, std::pair<DWORD, std::wstring>> exeFinestre;   // finestra -> (processo, eseguibile)
     std::unordered_map<std::wstring, std::wstring> nomiExe;                 // eseguibile -> nome leggibile
+    std::unordered_map<std::wstring, std::wstring> nomiPacchetti;           // shell:AppsFolder\... -> nome leggibile
 
     // App aggiunte alla barra (i loro collegamenti) + app con finestre aperte
     void aggiornaApp() {
@@ -1659,7 +1925,7 @@ private:
                     for (auto& c : cand) if (!_wcsicmp(c.lnk.c_str(), l.second.c_str())) { gia = true; break; }
                     if (!gia) cand.push_back({l.second, L"", L"", false});
                 }
-            if (!valida) { diagFissate = {}; diagFissate.lista = winOk; }
+            if (!valida) { diagFissate = {}; diagFissate.lista = winOk; scanStartMenuShortcuts(startAumidToExe, startExeToAumid, startAumidToLnk, startCrxToLnk); }
             auto scrivi1 = [&](const char* cosa, const std::wstring& n) { if (registro) { char b[300]; snprintf(b, 300, "fissata %s: %ls", cosa, n.c_str()); scrivi(b); } };
             // destinazione che non esiste (e niente con cui sostituirla): il clic non aprirebbe nulla
             auto morta = [](const Voce& x) {
@@ -1681,6 +1947,10 @@ private:
                     }
                     si->Release();
                     if (v.nome.empty()) v.nome = c.aumid;
+                    if (v.exe.empty() && !v.aumid.empty()) {
+                        auto it = startAumidToExe.find(minuscolo(v.aumid));
+                        if (it != startAumidToExe.end()) v.exe = it->second;
+                    }
                     if (eNascosta(L"", c.aumid)) continue;
                     diagFissate.pacchetto++; scrivi1("app di pacchetto", v.avvio);
                     bool doppia = false;
@@ -1723,6 +1993,15 @@ private:
                     }
                     if (pf) pf->Release();
                     sl->Release();
+                }
+                if (v.aumid.empty() && !v.exe.empty()) v.aumid = derivePwaAumid(v.exe, v.argomenti);
+                if (v.exe.empty() && !v.aumid.empty()) {
+                    auto it = startAumidToExe.find(minuscolo(v.aumid));
+                    if (it != startAumidToExe.end()) v.exe = it->second;
+                }
+                if (v.aumid.empty() && !v.exe.empty() && v.argomenti.empty() && !isMultiAppHost(v.exe)) {
+                    auto it = startExeToAumid.find(normalizzaExe(v.exe));
+                    if (it != startExeToAumid.end()) v.aumid = it->second;
                 }
                 // Esplora file: il collegamento non ha un exe (punta a una cartella della shell), solo l'AUMID; le sue
                 // finestre invece non hanno AUMID. Senza questo comparivano due icone: "File Explorer" e "Windows Explorer"
@@ -1790,39 +2069,111 @@ private:
             const std::wstring& exe = ef->second.second;
             if (exe.empty()) continue;
             const bool appFrame = exe.find(L"applicationframehost") != std::wstring::npos;
+            const bool multiHost = isMultiAppHost(exe);
             std::wstring id = aumidFinestra(h);
             if (id.empty() && appFrame) id = aumidAppFrame(h);
+            if (id.empty() && !multiHost) {
+                auto it = startExeToAumid.find(normalizzaExe(exe));
+                if (it != startExeToAumid.end()) id = it->second;
+            }
             Voce* trovata = nullptr;
             // app nascosta (PR #20): si aggancia solo a un'app aggiunta alla barra (quelle non si nascondono). Prima il
             // filtro veniva dopo la ricerca, e una nascosta che condivide l'exe con un'altra aperta ci finiva dentro,
             // a seconda dell'ordine delle finestre (R20261120-022133-S1). Le sue finestre restano per "Mostra il desktop"
             const bool nascosta = eNascosta(exe, id);
-            // prima l'AUMID in tutto l'elenco, poi l'exe: due app web dello stesso browser (AUMID diversi) finivano
-            // nella prima icona con quell'exe, e "Chiudi tutte le finestre" prendeva anche l'altra (R20261121-001416-S6).
-            // Il ripiego sull'exe resta com'era quando l'AUMID non trova niente (niente icone doppie, issue #2)
-            if (!id.empty())
+            // 1) exact case-insensitive AUMID match
+            if (!id.empty()) {
                 for (auto& v : nuove) {
                     if (nascosta && !v.fissata) continue;
                     if (!v.aumid.empty() && !_wcsicmp(id.c_str(), v.aumid.c_str())) { trovata = &v; break; }
                 }
+                // 2) unique MSIX Package Family Name match (before '!')
+                if (!trovata) {
+                    const size_t bang = id.find(L'!');
+                    if (bang != std::wstring::npos && bang > 0) {
+                        const std::wstring fam = id.substr(0, bang);
+                        Voce* match = nullptr;
+                        int count = 0;
+                        for (auto& v : nuove) {
+                            if (nascosta && !v.fissata) continue;
+                            const size_t vb = v.aumid.find(L'!');
+                            if (vb == bang && !_wcsnicmp(v.aumid.c_str(), fam.c_str(), bang)) {
+                                match = &v;
+                                count++;
+                            }
+                        }
+                        if (count == 1) trovata = match;
+                    }
+                }
+                // 3) Chromium PWA _crx_<appId> <-> --app-id=<appId> match
+                if (!trovata) {
+                    const std::wstring winCrx = extractCrxAppId(id);
+                    if (!winCrx.empty()) {
+                        for (auto& v : nuove) {
+                            if (nascosta && !v.fissata) continue;
+                            if (!v.argomenti.empty() && extractCrxAppId(v.argomenti) == winCrx) { trovata = &v; break; }
+                        }
+                    }
+                }
+            }
+            // 4) normalized exe / Squirrel match (never merge distinct AUMIDs across multi-app/PWA hosts)
+            const bool isPwaWin = isPwaAumid(id);
             if (!trovata)
                 for (auto& v : nuove) {
                     if (nascosta && !v.fissata) continue;
-                    if (appFrame && !id.empty() && ((!v.aumid.empty() && _wcsicmp(id.c_str(), v.aumid.c_str()) != 0) || v.avvio.rfind(L"shell:", 0) == 0)) continue;
+                    const bool vIsPwa = isPwaAumid(v.aumid) || !extractCrxAppId(v.argomenti).empty();
+                    if (isPwaWin || vIsPwa) continue;
+                    const bool distinctAumid = !id.empty() && !v.aumid.empty() && _wcsicmp(id.c_str(), v.aumid.c_str()) != 0;
+                    if (distinctAumid && (appFrame || multiHost || isMultiAppHost(v.exe) || v.avvio.rfind(L"shell:", 0) == 0)) continue;
                     if (stessoExe(v.exe, v.sqPrima, v.sqDopo, exe)) { trovata = &v; break; }
                 }
             if (!trovata && nascosta) { finestreNascoste.push_back(h); continue; }
             if (!trovata) {
                 Voce v; v.exe = exe; v.aumid = id;
-                v.avvio = (appFrame && !id.empty()) ? L"shell:AppsFolder\\" + id : exe;
-                const std::wstring& nk = (appFrame && !id.empty()) ? v.avvio : exe;
-                auto nm = nomiExe.find(nk);   // il nome leggibile si legge dal file una volta sola
-                if (nm == nomiExe.end()) {
-                    std::wstring n = (appFrame && !id.empty()) ? nomePacchetto(v.avvio) : L"";
-                    if (n.empty()) n = nomeExe(exe);
-                    nm = nomiExe.emplace(nk, std::move(n)).first;
+                auto cachedNomeExe = [&]() -> const std::wstring& {
+                    auto nm = nomiExe.find(exe);
+                    if (nm == nomiExe.end()) nm = nomiExe.emplace(exe, nomeExe(exe)).first;
+                    return nm->second;
+                };
+                std::wstring lnkMatch;
+                if (!id.empty()) {
+                    if (auto it = startAumidToLnk.find(minuscolo(id)); it != startAumidToLnk.end()) lnkMatch = it->second;
+                    if (lnkMatch.empty()) {
+                        const std::wstring crx = extractCrxAppId(id);
+                        if (!crx.empty()) {
+                            if (auto it = startCrxToLnk.find(crx); it != startCrxToLnk.end()) lnkMatch = it->second;
+                        }
+                    }
                 }
-                v.nome = nm->second;
+                const bool isWinApps = exe.find(L"\\windowsapps\\") != std::wstring::npos;
+                if (!lnkMatch.empty() && (isPwaWin || multiHost) && GetFileAttributesW(lnkMatch.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    v.avvio = lnkMatch;
+                    const size_t sl = lnkMatch.find_last_of(L'\\');
+                    std::wstring stem = (sl == std::wstring::npos) ? lnkMatch : lnkMatch.substr(sl + 1);
+                    if (stem.size() > 4) stem.resize(stem.size() - 4);
+                    v.nome = std::move(stem);
+                } else if ((appFrame || isWinApps) && !id.empty()) {
+                    const std::wstring appsAvvio = L"shell:AppsFolder\\" + id;
+                    auto np = nomiPacchetti.find(appsAvvio);
+                    if (np == nomiPacchetti.end()) np = nomiPacchetti.emplace(appsAvvio, nomePacchetto(appsAvvio)).first;
+                    if (!np->second.empty()) {
+                        v.avvio = appsAvvio;
+                        v.nome = np->second;
+                    } else {
+                        v.avvio = appFrame ? appsAvvio : exe;
+                        v.nome = cachedNomeExe();
+                    }
+                } else {
+                    v.avvio = exe;
+                    if (isPwaWin) {
+                        v.iconaFonte = L"*hwnd:" + std::to_wstring((uintptr_t)h);
+                        wchar_t tit[256] = L"";
+                        if (GetWindowTextW(h, tit, 256) > 0 && tit[0]) v.nome = tit;
+                        else v.nome = cachedNomeExe();
+                    } else {
+                        v.nome = cachedNomeExe();
+                    }
+                }
                 nuove.push_back(std::move(v));
                 trovata = &nuove.back();
             }
@@ -1846,8 +2197,13 @@ private:
                 const bool vShell = v.avvio.rfind(L"shell:", 0) == 0;
                 const bool vecchiaShell = vecchia.avvio.rfind(L"shell:", 0) == 0;
                 const bool stessoAvvio = (vShell && vecchiaShell) ? !_wcsicmp(vecchia.avvio.c_str(), v.avvio.c_str()) : vecchia.avvio == v.avvio;
-                if (stessoAvvio || (!v.exe.empty() && !vShell && !vecchiaShell && vecchia.exe == v.exe)) {
-                    v.icona = vecchia.icona; vecchia.icona = nullptr;
+                const bool aumidDiverso = _wcsicmp(v.aumid.c_str(), vecchia.aumid.c_str()) != 0;
+                const bool stessoExeReuse = !v.exe.empty() && !vShell && !vecchiaShell && vecchia.exe == v.exe &&
+                                            !((isMultiAppHost(v.exe) || isPwaAumid(v.aumid) || isPwaAumid(vecchia.aumid)) && aumidDiverso);
+                if (stessoAvvio || stessoExeReuse) {
+                    if (_wcsicmp(sorgenteIcona(v).c_str(), sorgenteIcona(vecchia).c_str()) == 0) {
+                        v.icona = vecchia.icona; vecchia.icona = nullptr;
+                    }
                     v.rimbalzoT0 = v.finestre.empty() ? vecchia.rimbalzoT0 : -1;   // l'app si e' aperta: fine del rimbalzo
                     v.sobbalzoT0 = vecchia.sobbalzoT0; v.sobbalzoDopo = vecchia.sobbalzoDopo; v.sobbalzoAmp = vecchia.sobbalzoAmp;
                     v.scala = vecchia.scala; v.dx = vecchia.dx;
