@@ -24,6 +24,7 @@
 #endif
 
 #include "ritmo.h"
+#include "taskbar.h"
 #include "dock.h"
 #include "menu.h"
 #include "ricerca.h"
@@ -49,6 +50,7 @@ static HWND gParentHwnd = nullptr;
 static HWND gTopBgHwnd = nullptr;
 static HWND gDockBgHwnd = nullptr;
 static HANDLE gParentProc = nullptr;
+static HANDLE gCleanExitEvent = nullptr;
 static double gFreq = 1.0;
 
 static UINT WM_TASKBAR_CREATED = 0;
@@ -418,6 +420,15 @@ static void applySettings(bool initial = false) {
     gSearchVk.store(readRegDword(L"SearchShortcutKey", VK_SPACE), std::memory_order_relaxed);
     gUseCustomActionCenter.store(readRegDword(L"UseCustomActionCenter", 1) != 0, std::memory_order_relaxed);
 
+    const bool wantDock = readRegDword(L"ShowDock", 1) != 0;
+    const bool wantHideTaskbar = readRegDword(L"HideTaskbar", 0) != 0;
+    const bool shouldHideTaskbar = wantDock && wantHideTaskbar;
+    if (shouldHideTaskbar && !taskbar::isHidden()) {
+        taskbar::hide();
+    } else if (!shouldHideTaskbar && taskbar::isHidden()) {
+        taskbar::show();
+    }
+
     const std::wstring theme = readRegString(L"Theme", L"System");
     int themeMode = 0;
     if (!_wcsicmp(theme.c_str(), L"Light")) themeMode = 1;
@@ -583,6 +594,7 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     if (m == WM_TASKBAR_CREATED && WM_TASKBAR_CREATED) {
+        if (taskbar::isHidden()) taskbar::enforceHidden();
         if (gDockOk) gDock.explorerRiavviato();
         return 0;
     }
@@ -636,6 +648,7 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             PostQuitMessage(0);
             return 0;
         }
+        taskbar::enforceHidden();
         const bool fs = isFullscreenActive();
         gTopPanel.setFullscreenHidden(isFullscreenOnPrimary());
         if (gDockOk) {
@@ -665,6 +678,22 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    {
+        int argc = 0;
+        wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        DWORD guardianPid = 0;
+        for (int i = 1; argv && i < argc; i++) {
+            if (!wcscmp(argv[i], L"--guardian") && i + 1 < argc) {
+                guardianPid = wcstoul(argv[++i], nullptr, 10);
+                break;
+            }
+        }
+        if (argv) LocalFree(argv);
+        if (guardianPid != 0) {
+            return taskbar::runGuardian(guardianPid);
+        }
+    }
+
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(nullptr);
 
@@ -794,6 +823,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+
+    // Clean up any leftover AppBars from a previous crash and start crash-recovery guardian
+    dock::togliAppbarRimasta();
+    taskbar::cleanupLeftoverTopPanelAppbar();
+    gCleanExitEvent = taskbar::createCleanExitEvent();
+    taskbar::startGuardian();
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = hostWndProc;
@@ -959,6 +994,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (gDockOk) {
         gDock.chiudi();
         gDock.fermaWidget(2500);
+    }
+    if (taskbar::isHidden()) {
+        taskbar::show();
+    }
+    if (gCleanExitEvent) {
+        SetEvent(gCleanExitEvent);
+        CloseHandle(gCleanExitEvent);
+        gCleanExitEvent = nullptr;
     }
 
     if (gParentProc) CloseHandle(gParentProc);

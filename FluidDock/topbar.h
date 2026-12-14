@@ -554,6 +554,7 @@ private:
         abd.cbSize = sizeof(abd);
         abd.hWnd = hwnd;
         SHAppBarMessage(ABM_REMOVE, &abd);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\NextValleyDock\\FluidDock", L"TopPanelAppbar");
         abRegistered = false;
         lastAppBarRc = {};
     }
@@ -592,6 +593,8 @@ private:
                 abd.hWnd = hwnd;
                 abd.uCallbackMessage = WM_APP_AB;
                 SHAppBarMessage(ABM_NEW, &abd);
+                const DWORD hVal = (DWORD)(ULONG_PTR)hwnd;
+                RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\NextValleyDock\\FluidDock", L"TopPanelAppbar", REG_DWORD, &hVal, sizeof(hVal));
                 abRegistered = true;
             }
 

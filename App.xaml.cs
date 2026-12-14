@@ -82,15 +82,6 @@ namespace NextValleyDock
             bool showDock = Helpers.SettingsManager.ShowDock;
             bool needHost = showDock || (Helpers.SettingsManager.ShowTopPanel && Helpers.SettingsManager.UseNativeTopPanel);
 
-            if (showDock && Helpers.SettingsManager.HideTaskbar)
-            {
-                Helpers.TaskbarManager.Hide();
-            }
-            else if (!_isStartup)
-            {
-                Helpers.TaskbarManager.Show();
-            }
-
             if (needHost)
             {
                 IntPtr parentHwnd = m_window?.MessageHwnd ?? IntPtr.Zero;
@@ -100,6 +91,10 @@ namespace NextValleyDock
             }
             else
             {
+                if (!_isStartup)
+                {
+                    Helpers.TaskbarManager.Show();
+                }
                 Helpers.FluidDockService.Instance.Stop();
             }
 

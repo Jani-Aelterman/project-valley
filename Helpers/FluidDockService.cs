@@ -274,7 +274,7 @@ namespace NextValleyDock.Helpers
                 {
                     BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
                     {
-                        LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                        LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
                     }
                 };
 
@@ -302,6 +302,7 @@ namespace NextValleyDock.Helpers
 
         private const int JobObjectExtendedLimitInformation = 9;
         private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+        private const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800;
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern uint RegisterWindowMessage(string lpString);
