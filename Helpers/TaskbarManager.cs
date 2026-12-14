@@ -131,6 +131,11 @@ namespace NextValleyDock.Helpers
                 if (GetMonitorInfo(hMonitor, ref mi))
                 {
                     rect = mi.rcMonitor;
+                    // Preserve any top AppBar (e.g. Project Valley Top Panel) reserved work area
+                    if (mi.rcWork.top > mi.rcMonitor.top && mi.rcWork.top < mi.rcMonitor.top + 200)
+                    {
+                        rect.top = mi.rcWork.top;
+                    }
                 }
                 else
                 {

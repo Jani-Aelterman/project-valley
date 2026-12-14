@@ -30,8 +30,16 @@ namespace NextValleyDock
             {
                 m_window = new MainWindow();
                 WinUIEx.WindowExtensions.SetIcon(m_window, "Assets/Project-Valley-Logo.png");
-                m_window.Activate();
-                m_window.EnsurePanelVisibility();
+                bool showLegacyPanel = Helpers.SettingsManager.ShowTopPanel && !Helpers.SettingsManager.UseNativeTopPanel;
+                if (showLegacyPanel)
+                {
+                    m_window.EnsurePanelVisibility();
+                    m_window.Activate();
+                }
+                else
+                {
+                    m_window.EnsurePanelVisibility();
+                }
 
                 // System tray is now handled natively by NextValleyFluidDock (zero Explorer DLL injection)
 
@@ -74,6 +82,15 @@ namespace NextValleyDock
             bool showDock = Helpers.SettingsManager.ShowDock;
             bool needHost = showDock || (Helpers.SettingsManager.ShowTopPanel && Helpers.SettingsManager.UseNativeTopPanel);
 
+            if (showDock && Helpers.SettingsManager.HideTaskbar)
+            {
+                Helpers.TaskbarManager.Hide();
+            }
+            else if (!_isStartup)
+            {
+                Helpers.TaskbarManager.Show();
+            }
+
             if (needHost)
             {
                 IntPtr parentHwnd = m_window?.MessageHwnd ?? IntPtr.Zero;
@@ -84,15 +101,6 @@ namespace NextValleyDock
             else
             {
                 Helpers.FluidDockService.Instance.Stop();
-            }
-
-            if (showDock && Helpers.SettingsManager.HideTaskbar)
-            {
-                Helpers.TaskbarManager.Hide();
-            }
-            else if (!_isStartup)
-            {
-                Helpers.TaskbarManager.Show();
             }
 
             _isStartup = false;

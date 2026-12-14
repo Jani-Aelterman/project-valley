@@ -140,6 +140,11 @@ namespace NextValleyDock
             ApplyCurrentTheme();
 
             // Keep the active app name from overlapping the left/right panel sections
+            TopBarGrid.Loaded += (_, _) =>
+            {
+                _legacyPanelLoaded = true;
+                if (_pendingLegacySlideIn) StartLegacySlideIn();
+            };
             TopBarGrid.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
             WeatherButton.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
             StatusArea.SizeChanged += (_, _) => UpdateActiveAppNameMaxWidth();
@@ -222,16 +227,62 @@ namespace NextValleyDock
 
         public void EnsurePanelVisibility() => ApplyPanelSettings();
 
+        private bool _legacyPanelLoaded = false;
+        private bool _pendingLegacySlideIn = false;
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _legacySlideTimer;
+        private int _legacyTargetTop = 0;
+        private int _legacyPanelHeight = 32;
+        private int _legacyPanelWidth = 1920;
+        private DateTime _legacySlideStart;
+
+        private void StartLegacySlideIn()
+        {
+            _pendingLegacySlideIn = false;
+            _legacySlideTimer?.Stop();
+            _legacySlideStart = DateTime.UtcNow;
+            this.AppWindow.MoveAndResize(new RectInt32(0, _legacyTargetTop - _legacyPanelHeight, _legacyPanelWidth, _legacyPanelHeight));
+            this.AppWindow.Show();
+
+            if (_legacySlideTimer == null)
+            {
+                _legacySlideTimer = this.DispatcherQueue.CreateTimer();
+                _legacySlideTimer.Interval = TimeSpan.FromMilliseconds(16);
+                _legacySlideTimer.Tick += (_, _) =>
+                {
+                    double u = Math.Clamp((DateTime.UtcNow - _legacySlideStart).TotalSeconds / 0.26, 0.0, 1.0);
+                    double eased = 1.0 - Math.Pow(1.0 - u, 3.5);
+                    int y = _legacyTargetTop - (int)Math.Round(_legacyPanelHeight * (1.0 - eased));
+                    this.AppWindow.MoveAndResize(new RectInt32(0, y, _legacyPanelWidth, _legacyPanelHeight));
+                    if (u >= 1.0)
+                    {
+                        _legacySlideTimer?.Stop();
+                    }
+                };
+            }
+            _legacySlideTimer.Start();
+        }
+
         private void ApplyPanelSettings()
         {
             bool showLegacy = Helpers.SettingsManager.ShowTopPanel && !Helpers.SettingsManager.UseNativeTopPanel;
             if (showLegacy)
             {
-                UpdateDockPosition(); 
-                this.AppWindow.Show();
+                UpdateDockPosition();
+                if (_legacyPanelLoaded)
+                {
+                    StartLegacySlideIn();
+                }
+                else
+                {
+                    _pendingLegacySlideIn = true;
+                    this.AppWindow.MoveAndResize(new RectInt32(0, _legacyTargetTop - _legacyPanelHeight, _legacyPanelWidth, _legacyPanelHeight));
+                    this.AppWindow.Show();
+                }
             }
             else
             {
+                _legacySlideTimer?.Stop();
+                _pendingLegacySlideIn = false;
                 UnregisterAppBar();
                 this.AppWindow.Hide();
             }
@@ -516,8 +567,12 @@ namespace NextValleyDock
 
             NativeMethods.SHAppBarMessage(NativeMethods.ABM_SETPOS, ref abd);
 
-            // Accurately position based on Windows Shell's accepted rectangle
-            appWindow.MoveAndResize(new RectInt32(abd.rc.left, abd.rc.top, abd.rc.right - abd.rc.left, abd.rc.bottom - abd.rc.top));
+            _legacyTargetTop = abd.rc.top;
+            _legacyPanelWidth = abd.rc.right - abd.rc.left;
+            _legacyPanelHeight = abd.rc.bottom - abd.rc.top;
+            // Keep offscreen until XAML finishes loading to avoid flashing a black panel at startup
+            int initTop = _legacyPanelLoaded ? _legacyTargetTop : (_legacyTargetTop - _legacyPanelHeight);
+            appWindow.MoveAndResize(new RectInt32(abd.rc.left, initTop, _legacyPanelWidth, _legacyPanelHeight));
         }
 
         private void UnregisterAppBar()

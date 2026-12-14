@@ -250,40 +250,99 @@ static void closeAppByExe(const std::wstring& exeLower) {
 class Flyout {
 public:
     std::function<void()> onClosed;
+    std::function<void()> onHidden;
+    std::function<bool(HWND& outBehind, int& outPanelBottom)> topPanelLayer;
 
     ~Flyout() {
+        close(true);
         clearResources();
         backdrop.destroy();
         if (hwnd) DestroyWindow(hwnd);
     }
 
     bool isOpen() const { return open; }
+    bool isAnimating() const { return animState != ANIM_NONE; }
 
     void toggle(int anchorX, int anchorY) {
-        if (open) {
-            close();
+        if (open || animState == ANIM_OPENING) {
+            close(false);
             return;
         }
         show(anchorX, anchorY);
     }
 
-    void close() {
-        if (!open) return;
+    void close(bool immediate = false) {
+        if (!open) {
+            if (immediate && animState != ANIM_NONE) finishCloseCleanup();
+            return;
+        }
         open = false;
         inMenu = false;
-        backdrop.hide();
-        if (hwnd) ShowWindow(hwnd, SW_HIDE);
+        if (immediate) {
+            finishCloseCleanup();
+            if (onClosed) onClosed();
+            return;
+        }
+        animState = ANIM_CLOSING;
+        animStartProgress = std::max(animProgress, 0.05);
+        animStartT = qpcNowSec();
         if (onClosed) onClosed();
+    }
+
+    void stepAnimation(double nowSec) {
+        if (animState == ANIM_NONE || !hwnd) return;
+        if (animState == ANIM_OPENING) {
+            const double u = std::clamp((nowSec - animStartT) / 0.24, 0.0, 1.0);
+            const double eased = 1.0 - std::pow(1.0 - u, 3.5);
+            animProgress = animStartProgress + (1.0 - animStartProgress) * eased;
+            if (u >= 1.0) {
+                animState = ANIM_NONE;
+                animProgress = 1.0;
+                currentOffY = 0;
+                surf.setOffset(0.0f, 0.0f);
+                SetWindowPos(hwnd, insertAfterHwnd(), winX, winY, W, H, SWP_NOACTIVATE | SWP_NOREDRAW);
+                backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+            } else {
+                applyAnimFrame(false);
+            }
+        } else if (animState == ANIM_CLOSING) {
+            const double u = std::clamp((nowSec - animStartT) / 0.16, 0.0, 1.0);
+            const double eased = std::pow(u, 2.2);
+            animProgress = animStartProgress * (1.0 - eased);
+            if (u >= 1.0) {
+                finishCloseCleanup();
+            } else {
+                applyAnimFrame(false);
+            }
+        }
     }
 
     void show(int anchorX, int anchorY) {
         ensureWindow(anchorX, anchorY);
         if (!hwnd || !rt) return;
 
+        const bool wasClosing = (animState == ANIM_CLOSING);
+        const double prevProg = wasClosing ? animProgress : 0.0;
+
         dark = isDark();
 
         refreshApps();
+        animState = ANIM_OPENING;
         layoutAndPosition(anchorX, anchorY);
+
+        slideFromTop = (winY - (int)lastWorkArea.top) <= ((int)lastWorkArea.bottom - (winY + H));
+        int panelBot = 0;
+        if (topPanelLayer) {
+            HWND behind = nullptr;
+            topPanelLayer(behind, panelBot);
+        }
+        if (slideFromTop && panelBot > 0) {
+            if (winY < panelBot) winY = panelBot;
+            clipTop = std::min(winY, std::max(panelBot, (int)lastWorkArea.top));
+        } else {
+            clipTop = std::min((int)lastWorkArea.top, winY);
+        }
+        clipBot = std::max((int)lastWorkArea.bottom, winY + H);
 
         hoverIdx = -1;
         pressedIdx = -1;
@@ -291,16 +350,32 @@ public:
         pressedFooter = false;
         open = true;
 
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
-        backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        animStartProgress = prevProg;
+        animProgress = std::max(prevProg, 0.06);
+        animStartT = qpcNowSec();
+
         draw();
+        applyAnimFrame(true);
+        SetForegroundWindow(hwnd);
+        {
+            const HWND ia = insertAfterHwnd();
+            if (ia != HWND_TOPMOST) {
+                SetWindowPos(hwnd, ia, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (backdrop.handle() && IsWindowVisible(backdrop.handle())) {
+                    SetWindowPos(backdrop.handle(), hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
     }
 
     void refreshGlass() {
-        if (!open || !hwnd) return;
+        if ((!open && animState == ANIM_NONE) || !hwnd) return;
         dark = isDark();
-        backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        if (animState != ANIM_NONE) {
+            applyAnimFrame(false);
+        } else {
+            backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        }
         draw();
     }
 
@@ -325,6 +400,66 @@ private:
     float dpi = 1.0f;
     int winX = 0, winY = 0;
     int W = 320, H = 220;
+    RECT lastWorkArea{};
+    enum AnimState { ANIM_NONE = 0, ANIM_OPENING = 1, ANIM_CLOSING = 2 };
+    AnimState animState = ANIM_NONE;
+    double animStartT = 0.0, animStartProgress = 0.0, animProgress = 0.0;
+    bool slideFromTop = true;
+    int clipTop = 0, clipBot = 0, currentOffY = 0;
+
+    HWND insertAfterHwnd() const {
+        if (topPanelLayer) {
+            HWND behind = nullptr;
+            int panelBot = 0;
+            if (topPanelLayer(behind, panelBot) && behind && behind != hwnd && IsWindow(behind)) {
+                return behind;
+            }
+        }
+        return HWND_TOPMOST;
+    }
+
+    static double qpcNowSec() {
+        LARGE_INTEGER freq{}, now{};
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&now);
+        return freq.QuadPart > 0 ? (double)now.QuadPart / (double)freq.QuadPart : 0.0;
+    }
+
+    void finishCloseCleanup() {
+        animState = ANIM_NONE;
+        animProgress = 0.0;
+        currentOffY = 0;
+        surf.setOffset(0.0f, 0.0f);
+        if (hwnd) ShowWindow(hwnd, SW_HIDE);
+        backdrop.hide();
+        if (onHidden) onHidden();
+    }
+
+    void applyAnimFrame(bool firstShow) {
+        if (!hwnd) return;
+        const int startY = slideFromTop ? (clipTop - H) : clipBot;
+        int curY = (int)std::lround(startY + (winY - startY) * animProgress);
+        int visTop = std::max(clipTop, curY);
+        int visBot = std::min(clipBot, curY + H);
+        int visH = visBot - visTop;
+        if (visH < 2) {
+            if (firstShow) {
+                visH = std::min(H, std::max(16, (int)std::lround(24.0f * dpi)));
+                visTop = slideFromTop ? clipTop : (clipBot - visH);
+                curY = slideFromTop ? (visTop - H + visH) : visTop;
+            } else {
+                ShowWindow(hwnd, SW_HIDE);
+                backdrop.hide();
+                return;
+            }
+        }
+        currentOffY = curY - visTop;
+        surf.setOffset(0.0f, (float)currentOffY);
+        SetWindowPos(hwnd, insertAfterHwnd(), winX, visTop, W, visH,
+                     SWP_NOACTIVATE | SWP_NOREDRAW | (firstShow ? SWP_SHOWWINDOW : 0));
+        backdrop.placeBehindClipped(hwnd, winX, curY, W, H, clipTop, clipBot, dpi);
+    }
+
     bool dark = true;
     bool open = false;
     bool inMenu = false;
@@ -616,6 +751,7 @@ private:
         mi.cbSize = sizeof(mi);
         GetMonitorInfoW(mon, &mi);
         const RECT& wa = mi.rcWork;
+        lastWorkArea = wa;
         const int margin = (int)std::round(8.0f * dpi);
 
         int x = anchorX - W / 2;
@@ -627,7 +763,9 @@ private:
 
         winX = x;
         winY = y;
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE);
+        if (animState == ANIM_NONE) {
+            SetWindowPos(hwnd, insertAfterHwnd(), x, y, W, H, SWP_NOACTIVATE);
+        }
         surf.resize(W, H);
     }
 
@@ -810,10 +948,11 @@ private:
                 self->draw();
                 return 0;
             case WM_MOUSEMOVE: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 TRACKMOUSEEVENT tm{sizeof(tm), TME_LEAVE, h, 0};
                 TrackMouseEvent(&tm);
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 const int hi = self->hitItem(x, y);
                 const bool hf = self->hitFooter(x, y);
                 if (hi != self->hoverIdx || hf != self->hoverFooter) {
@@ -824,6 +963,7 @@ private:
                 return 0;
             }
             case WM_MOUSELEAVE:
+                if (self->animState == ANIM_CLOSING) return 0;
                 if (self->hoverIdx != -1 || self->hoverFooter || self->pressedIdx != -1 || self->pressedFooter) {
                     self->hoverIdx = -1;
                     self->pressedIdx = -1;
@@ -833,16 +973,18 @@ private:
                 }
                 return 0;
             case WM_LBUTTONDOWN: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 self->pressedIdx = self->hitItem(x, y);
                 self->pressedFooter = self->hitFooter(x, y);
                 self->draw();
                 return 0;
             }
             case WM_LBUTTONUP: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 const int hi = self->hitItem(x, y);
                 const bool hf = self->hitFooter(x, y);
                 const int pi = self->pressedIdx;
@@ -860,8 +1002,9 @@ private:
                 return 0;
             }
             case WM_RBUTTONUP: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 const int hi = self->hitItem(x, y);
                 if (hi >= 0) {
                     POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -871,8 +1014,17 @@ private:
                 return 0;
             }
             case WM_KEYDOWN:
+                if (self->animState == ANIM_CLOSING) return 0;
                 if (w == VK_ESCAPE) { self->close(); return 0; }
                 break;
+            case WM_WINDOWPOSCHANGING: {
+                auto* wp = (WINDOWPOS*)l;
+                if (wp && !(wp->flags & SWP_NOZORDER)) {
+                    const HWND ia = self->insertAfterHwnd();
+                    if (ia != HWND_TOPMOST) wp->hwndInsertAfter = ia;
+                }
+                break;
+            }
             case WM_ACTIVATE:
                 if (LOWORD(w) == WA_INACTIVE && !self->inMenu) {
                     self->close();

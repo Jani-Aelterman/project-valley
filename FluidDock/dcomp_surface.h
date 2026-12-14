@@ -79,7 +79,18 @@ public:
         dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if (!bindBackbuffer()) { release(); return false; }
         if (FAILED(dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush)) || !brush) { release(); return false; }
+        offX = 0.0f;
+        offY = 0.0f;
         return true;
+    }
+
+    void setOffset(float ox, float oy) {
+        if (!visual || (ox == offX && oy == offY)) return;
+        offX = ox;
+        offY = oy;
+        visual->SetOffsetX(ox);
+        visual->SetOffsetY(oy);
+        if (auto* c = Shared::get().comp) c->Commit();
     }
 
     bool resize(int w, int h) {
@@ -115,6 +126,7 @@ public:
         if (auto* c = Shared::get().comp) c->Commit();
         if (sc) { sc->Release(); sc = nullptr; }
         W = H = 0;
+        offX = offY = 0.0f;
     }
 
     ID2D1Factory1* factory() const { return Shared::get().f2d; }
@@ -125,6 +137,7 @@ private:
     IDCompositionVisual* visual = nullptr;
     ID2D1Bitmap1* bmp = nullptr;
     int W = 0, H = 0;
+    float offX = 0.0f, offY = 0.0f;
 
     bool bindBackbuffer() {
         IDXGISurface* surf = nullptr;

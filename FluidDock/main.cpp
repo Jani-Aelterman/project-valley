@@ -23,6 +23,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#include "ritmo.h"
 #include "dock.h"
 #include "menu.h"
 #include "ricerca.h"
@@ -72,10 +73,12 @@ static void postBackdropSync(UINT msg, int x, int y, int w, int h) {
     PostMessageW(gParentHwnd, msg, wp, lp);
 }
 static const UINT WM_NVD_OPEN_SEARCH = WM_APP + 8;
+static const UINT WM_NVD_HOTKEY_ACTION_CENTER = WM_APP + 9;
 
 // FluidWin low-level keyboard hook for:
 // 1) Win-key -> Dock Start Menu replacement (when DockStartMenu is ON)
 // 2) Customizable Search shortcut (default Alt + Space, when SearchEnabled is ON)
+// 3) Win + A -> Valley Action Center replacement (when UseCustomActionCenter is ON)
 // Dedicated time-critical thread + UI heartbeat + 15s auto-rehook + FluidWin 0xE8 mask key
 // so Alt+Space never triggers the window system menu and Win shortcuts never trigger OEM Start.
 static std::atomic<bool> gUseDockStartMenu{true};
@@ -83,6 +86,7 @@ static std::atomic<bool> gSearchEnabled{true};
 static std::atomic<bool> gSearchEdgeGlow{true};
 static std::atomic<DWORD> gSearchMods{1};          // MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4, MOD_WIN=8
 static std::atomic<DWORD> gSearchVk{VK_SPACE};     // default Space
+static std::atomic<bool> gUseCustomActionCenter{true};
 static std::atomic<ULONGLONG> gHeartbeat{0};
 static HHOOK gKeyHook = nullptr;
 static HANDLE gKeyThread = nullptr;
@@ -91,7 +95,7 @@ static bool gWinDown = false;
 static bool gWinWithOther = false;
 static bool gWinMask = false;
 static bool gAltMask = false;
-static DWORD gSearchCapturedVk = 0;
+static DWORD gCapturedVk = 0;
 
 static bool uiAlive() {
     return GetTickCount64() - gHeartbeat.load(std::memory_order_relaxed) < 1000;
@@ -108,9 +112,9 @@ static LRESULT CALLBACK onLowLevelKey(int code, WPARAM w, LPARAM l) {
             const bool isDown = (w == WM_KEYDOWN || w == WM_SYSKEYDOWN);
             const bool alive = uiAlive();
 
-            // Swallow key-up of the intercepted search shortcut trigger key
-            if (gSearchCapturedVk && k->vkCode == gSearchCapturedVk) {
-                if (!isDown) gSearchCapturedVk = 0;
+            // Swallow key-up of an intercepted shortcut trigger key
+            if (gCapturedVk && k->vkCode == gCapturedVk) {
+                if (!isDown) gCapturedVk = 0;
                 return 1;
             }
 
@@ -128,24 +132,33 @@ static LRESULT CALLBACK onLowLevelKey(int code, WPARAM w, LPARAM l) {
                 return 1;
             }
 
-            // Check customizable Search shortcut (default Alt + Space)
-            if (isDown && !isWin && !isAlt && !isCtrl && !isShift &&
-                gSearchEnabled.load(std::memory_order_relaxed) && alive && gHostWnd) {
-                const DWORD wantVk = gSearchVk.load(std::memory_order_relaxed);
-                const DWORD wantMods = gSearchMods.load(std::memory_order_relaxed);
-                if (wantVk && wantMods && k->vkCode == wantVk) {
-                    DWORD curMods = 0;
-                    if ((k->flags & LLKHF_ALTDOWN) || (GetAsyncKeyState(VK_MENU) & 0x8000)) curMods |= 1;
-                    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) curMods |= 2;
-                    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) curMods |= 4;
-                    if (gWinDown || (GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) curMods |= 8;
-                    if (curMods == wantMods) {
-                        gSearchCapturedVk = wantVk;
+            // Check customizable Search shortcut (default Alt + Space) and Win + A (Valley Action Center)
+            if (isDown && !isWin && !isAlt && !isCtrl && !isShift && alive && gHostWnd) {
+                DWORD curMods = 0;
+                if ((k->flags & LLKHF_ALTDOWN) || (GetAsyncKeyState(VK_MENU) & 0x8000)) curMods |= 1;
+                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) curMods |= 2;
+                if (GetAsyncKeyState(VK_SHIFT) & 0x8000) curMods |= 4;
+                if (gWinDown || (GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) curMods |= 8;
+
+                if (gSearchEnabled.load(std::memory_order_relaxed)) {
+                    const DWORD wantVk = gSearchVk.load(std::memory_order_relaxed);
+                    const DWORD wantMods = gSearchMods.load(std::memory_order_relaxed);
+                    if (wantVk && wantMods && k->vkCode == wantVk && curMods == wantMods) {
+                        gCapturedVk = wantVk;
                         if (wantMods & 1) gAltMask = true;
                         if (wantMods & 8) { gWinWithOther = true; gWinMask = true; }
                         PostMessageW(gHostWnd, WM_NVD_OPEN_SEARCH, 0, 0);
                         return 1;
                     }
+                }
+
+                // Pure Win + A -> toggle Next Valley Action Center when UseCustomActionCenter is enabled
+                if (k->vkCode == 'A' && curMods == 8 && gUseCustomActionCenter.load(std::memory_order_relaxed)) {
+                    gCapturedVk = 'A';
+                    gWinWithOther = true;
+                    gWinMask = true;
+                    PostMessageW(gHostWnd, WM_NVD_HOTKEY_ACTION_CENTER, 0, 0);
+                    return 1;
                 }
             }
 
@@ -197,7 +210,7 @@ static DWORD WINAPI keyboardHookThread(LPVOID) {
     const UINT_PTR rehookTimer = SetTimer(nullptr, 0, 15000, nullptr);
     MSG m{};
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        if (m.message == WM_TIMER && m.wParam == rehookTimer && !gWinDown && !gAltMask && !gWinMask && !gSearchCapturedVk) {
+        if (m.message == WM_TIMER && m.wParam == rehookTimer && !gWinDown && !gAltMask && !gWinMask && !gCapturedVk) {
             if (gKeyHook) UnhookWindowsHookEx(gKeyHook);
             gKeyHook = SetWindowsHookExW(WH_KEYBOARD_LL, onLowLevelKey, GetModuleHandleW(nullptr), 0);
         }
@@ -403,6 +416,7 @@ static void applySettings(bool initial = false) {
     gSearchEdgeGlow.store(readRegDword(L"SearchEdgeGlow", 1) != 0, std::memory_order_relaxed);
     gSearchMods.store(readRegDword(L"SearchShortcutModifiers", 1), std::memory_order_relaxed);
     gSearchVk.store(readRegDword(L"SearchShortcutKey", VK_SPACE), std::memory_order_relaxed);
+    gUseCustomActionCenter.store(readRegDword(L"UseCustomActionCenter", 1) != 0, std::memory_order_relaxed);
 
     const std::wstring theme = readRegString(L"Theme", L"System");
     int themeMode = 0;
@@ -459,17 +473,37 @@ static void applySettings(bool initial = false) {
 }
 
 static bool needsFrame() {
-    return gDockOk && gDock.serveFotogramma();
+    return (gDockOk && gDock.serveFotogramma()) || gTopPanel.isAnimating() || gActionCenter.isAnimating() || gTray.isAnimating();
+}
+
+static HMONITOR monitorDelRitmo() {
+    if (gDockOk && gDock.serveFotogramma() && gDock.monitorAttuale()) return gDock.monitorAttuale();
+    if (gTopPanel.isAnimating()) return MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    POINT p{};
+    GetCursorPos(&p);
+    return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
 }
 
 static void renderFrame() {
     gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    const HMONITOR mr = monitorDelRitmo();
+    double perLento = 0;
+    const bool lento = mr && ritmo::piuLento(mr, &perLento) && ritmo::aspettaVBlank(mr);
     const double t = nowSeconds();
-    bool waited = false;
+    bool waited = lento;
     if (gDockOk && gDock.serveFotogramma()) {
-        gDock.disegna(t, true);
+        gDock.disegna(t, !waited);
         waited = true;
+    }
+    if (gTopPanel.isAnimating()) {
+        gTopPanel.stepAnimation(t);
+    }
+    if (gActionCenter.isAnimating()) {
+        gActionCenter.stepAnimation(t);
+    }
+    if (gTray.isAnimating()) {
+        gTray.stepAnimation(t);
     }
     if (!waited) DwmFlush();
     if (!needsFrame()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
@@ -541,8 +575,8 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     if (m == WM_NVD_QUIT && WM_NVD_QUIT) {
-        gTray.close();
-        gActionCenter.close();
+        gTray.close(true);
+        gActionCenter.close(true);
         gTopPanel.destroy();
         if (gSearch.aperta()) gSearch.chiudi(false);
         PostQuitMessage(0);
@@ -563,6 +597,34 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (gSearchEnabled.load(std::memory_order_relaxed)) {
             gSearch.apri();
         }
+        return 0;
+    }
+    if (m == WM_NVD_HOTKEY_ACTION_CENTER) {
+        if (!gUseCustomActionCenter.load(std::memory_order_relaxed)) return 0;
+        if (gSearch.aperta()) gSearch.chiudi(false);
+        if (gTray.isOpen()) {
+            gTray.close();
+            gTopPanel.setTrayOpen(false);
+        }
+        int ax = 0, ay = 0;
+        if (!gTopPanel.actionCenterAnchor(ax, ay)) {
+            HMONITOR mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            GetMonitorInfoW(mon, &mi);
+            float dpi = 1.0f;
+            if (HMODULE sh = GetModuleHandleW(L"shcore.dll") ? GetModuleHandleW(L"shcore.dll") : LoadLibraryW(L"shcore.dll")) {
+                typedef HRESULT(WINAPI* Fn)(HMONITOR, int, UINT*, UINT*);
+                if (auto fn = (Fn)GetProcAddress(sh, "GetDpiForMonitor")) {
+                    UINT dx = 96, dy = 96;
+                    if (SUCCEEDED(fn(mon, 0, &dx, &dy))) dpi = dx / 96.0f;
+                }
+            }
+            ax = mi.rcWork.right - (int)std::lround(180.0f * dpi);
+            ay = mi.rcWork.top + (int)std::lround(8.0f * dpi);
+        }
+        gActionCenter.toggle(ax, ay);
+        gTopPanel.setActionCenterOpen(gActionCenter.isOpen());
         return 0;
     }
     if (m == WM_TIMER && w == 2) {
@@ -589,6 +651,10 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
+    if (m == WM_DISPLAYCHANGE) {
+        ritmo::rileggi();
+        return 0;
+    }
     if (m == WM_CLOSE || m == WM_ENDSESSION) {
         PostQuitMessage(0);
         return 0;
@@ -605,6 +671,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     gFreq = (double)f.QuadPart;
+    ritmo::rileggi();
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -647,21 +714,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WM_NVD_SYNC_DOCK_BACKDROP = RegisterWindowMessageW(L"NextValley.FluidDock.SyncDockBackdrop");
     WM_NVD_RAISE_OVERLAYS = RegisterWindowMessageW(L"NextValley.FluidDock.RaiseOverlays");
 
-    gTray.onClosed = [trayOnly]() {
+    gTray.onClosed = []() {
         gTopPanel.setTrayOpen(false);
         if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_TRAY_CLOSED) {
             PostMessageW(gParentHwnd, WM_NVD_TRAY_CLOSED, 0, 0);
         }
+    };
+    gTray.onHidden = [trayOnly]() {
         if (trayOnly) {
             PostQuitMessage(0);
         }
     };
 
-    gActionCenter.onClosed = [actionCenterOnly]() {
+    gActionCenter.onClosed = []() {
         gTopPanel.setActionCenterOpen(false);
         if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_ACTION_CENTER_CLOSED) {
             PostMessageW(gParentHwnd, WM_NVD_ACTION_CENTER_CLOSED, 0, 0);
         }
+    };
+    gActionCenter.onHidden = [actionCenterOnly]() {
         if (actionCenterOnly) {
             PostQuitMessage(0);
         }
@@ -671,15 +742,40 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
         }
     };
+    auto queryTopPanel = [](HWND& outBehind, int& outPanelBottom) -> bool {
+        outBehind = gTopPanel.bottomMostHandle();
+        outPanelBottom = gTopPanel.bottomEdge();
+        return outBehind != nullptr && outPanelBottom > 0;
+    };
+    gActionCenter.topPanelLayer = queryTopPanel;
+    gTray.topPanelLayer = queryTopPanel;
 
     if (trayOnly || actionCenterOnly) {
         applySettings(true);
         if (trayOnly) gTray.show(trayX, trayY);
         else gActionCenter.show(trayX, trayY);
         MSG msg{};
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        bool runningStandalone = true;
+        while (runningStandalone) {
+            const bool anim = (trayOnly && gTray.isAnimating()) || (actionCenterOnly && gActionCenter.isAnimating());
+            if (!anim) {
+                if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            } else {
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    if (msg.message == WM_QUIT) { runningStandalone = false; break; }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if (runningStandalone) {
+                    const double t = nowSeconds();
+                    bool stepped = false;
+                    if (trayOnly && gTray.isAnimating()) { gTray.stepAnimation(t); stepped = true; }
+                    if (actionCenterOnly && gActionCenter.isAnimating()) { gActionCenter.stepAnimation(t); stepped = true; }
+                    if (stepped) DwmFlush();
+                }
+            }
         }
         OleUninitialize();
         return 0;
@@ -829,11 +925,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     while (running) {
         if (!needsFrame()) {
             if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
+            gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         const double startEvents = nowSeconds();
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
             if (msg.message == WM_QUIT) { running = false; break; }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

@@ -225,9 +225,12 @@ static bool setNightLight(bool enable) {
 class Flyout {
 public:
     std::function<void()> onClosed;
+    std::function<void()> onHidden;
     std::function<void()> onOpenSettings;
+    std::function<bool(HWND& outBehind, int& outPanelBottom)> topPanelLayer;
 
     ~Flyout() {
+        close(true);
         wl.ferma(400);
         wipePassword();
         clearResources();
@@ -236,33 +239,71 @@ public:
     }
 
     bool isOpen() const { return open; }
+    bool isAnimating() const { return animState != ANIM_NONE; }
 
     void toggle(int anchorX, int anchorY) {
-        if (open) { close(); return; }
+        if (open || animState == ANIM_OPENING) { close(false); return; }
         show(anchorX, anchorY);
     }
 
-    void close() {
-        if (!open) return;
+    void close(bool immediate = false) {
+        if (!open) {
+            if (immediate && animState != ANIM_NONE) finishCloseCleanup();
+            return;
+        }
         open = false;
         inMenu = false;
         dragging = DRAG_NONE;
         draggingAppIdx = -1;
-        page = PAGE_MAIN;
-        selectedSsid.clear();
-        wipePassword();
         if (hwnd) {
             KillTimer(hwnd, TIMER_SYNC);
             if (GetCapture() == hwnd) ReleaseCapture();
-            ShowWindow(hwnd, SW_HIDE);
         }
-        backdrop.hide();
+        if (immediate) {
+            finishCloseCleanup();
+            if (onClosed) onClosed();
+            return;
+        }
+        animState = ANIM_CLOSING;
+        animStartProgress = std::max(animProgress, 0.05);
+        animStartT = qpcNowSec();
         if (onClosed) onClosed();
+    }
+
+    void stepAnimation(double nowSec) {
+        if (animState == ANIM_NONE || !hwnd) return;
+        if (animState == ANIM_OPENING) {
+            const double u = std::clamp((nowSec - animStartT) / 0.24, 0.0, 1.0);
+            const double eased = 1.0 - std::pow(1.0 - u, 3.5);
+            animProgress = animStartProgress + (1.0 - animStartProgress) * eased;
+            if (u >= 1.0) {
+                animState = ANIM_NONE;
+                animProgress = 1.0;
+                currentOffY = 0;
+                surf.setOffset(0.0f, 0.0f);
+                SetWindowPos(hwnd, insertAfterHwnd(), winX, winY, W, H, SWP_NOACTIVATE | SWP_NOREDRAW);
+                backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+            } else {
+                applyAnimFrame(false);
+            }
+        } else if (animState == ANIM_CLOSING) {
+            const double u = std::clamp((nowSec - animStartT) / 0.16, 0.0, 1.0);
+            const double eased = std::pow(u, 2.2);
+            animProgress = animStartProgress * (1.0 - eased);
+            if (u >= 1.0) {
+                finishCloseCleanup();
+            } else {
+                applyAnimFrame(false);
+            }
+        }
     }
 
     void show(int anchorX, int anchorY) {
         ensureWindow(anchorX, anchorY);
         if (!hwnd || !rt) return;
+
+        const bool wasClosing = (animState == ANIM_CLOSING);
+        const double prevProg = wasClosing ? animProgress : 0.0;
 
         dark = isDark();
         accent = dockglass::accentColor(dark);
@@ -294,26 +335,67 @@ public:
         wlNetworks = wl.reti(wlState, wlOutcome, wlOutcomeSsid, wlScanning);
 
         syncFastStates();
+        animState = ANIM_OPENING;
         layoutAndPosition(anchorX, anchorY, mi.rcWork);
+
+        slideFromTop = (winY - (int)mi.rcWork.top) <= ((int)mi.rcWork.bottom - (winY + H));
+        int panelBot = 0;
+        if (topPanelLayer) {
+            HWND behind = nullptr;
+            topPanelLayer(behind, panelBot);
+        }
+        if (slideFromTop && panelBot > 0) {
+            if (winY < panelBot) winY = panelBot;
+            clipTop = std::min(winY, std::max(panelBot, (int)mi.rcWork.top));
+        } else {
+            clipTop = std::min((int)mi.rcWork.top, winY);
+        }
+        clipBot = std::max((int)mi.rcWork.bottom, winY + H);
 
         hoverHit = HIT_NONE;
         pressedHit = HIT_NONE;
         dragging = DRAG_NONE;
         open = true;
 
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
-        backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        animStartProgress = prevProg;
+        animProgress = std::max(prevProg, 0.06);
+        animStartT = qpcNowSec();
+
         draw();
+        applyAnimFrame(true);
+        SetForegroundWindow(hwnd);
+        if (GetForegroundWindow() != hwnd) {
+            HWND fg = GetForegroundWindow();
+            const DWORD a = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+            const DWORD b = GetCurrentThreadId();
+            if (a && a != b && !IsHungAppWindow(fg) && AttachThreadInput(b, a, TRUE)) {
+                SetForegroundWindow(hwnd);
+                SetFocus(hwnd);
+                AttachThreadInput(b, a, FALSE);
+            }
+        }
+        {
+            const HWND ia = insertAfterHwnd();
+            if (ia != HWND_TOPMOST) {
+                SetWindowPos(hwnd, ia, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (backdrop.handle() && IsWindowVisible(backdrop.handle())) {
+                    SetWindowPos(backdrop.handle(), hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
 
         SetTimer(hwnd, TIMER_SYNC, 250, nullptr);
     }
 
     void refreshGlass() {
-        if (!open || !hwnd) return;
+        if ((!open && animState == ANIM_NONE) || !hwnd) return;
         dark = isDark();
         accent = dockglass::accentColor(dark);
-        backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        if (animState != ANIM_NONE) {
+            applyAnimFrame(false);
+        } else {
+            backdrop.placeBehind(hwnd, winX, winY, W, H, dpi);
+        }
         draw();
     }
 
@@ -388,6 +470,68 @@ private:
     RECT lastWorkArea{};
     bool dark = true;
     D2D1_COLOR_F accent = D2D1::ColorF(0.298f, 0.761f, 1.0f, 1.0f);
+    enum AnimState { ANIM_NONE = 0, ANIM_OPENING = 1, ANIM_CLOSING = 2 };
+    AnimState animState = ANIM_NONE;
+    double animStartT = 0.0, animStartProgress = 0.0, animProgress = 0.0;
+    bool slideFromTop = true;
+    int clipTop = 0, clipBot = 0, currentOffY = 0;
+
+    HWND insertAfterHwnd() const {
+        if (topPanelLayer) {
+            HWND behind = nullptr;
+            int panelBot = 0;
+            if (topPanelLayer(behind, panelBot) && behind && behind != hwnd && IsWindow(behind)) {
+                return behind;
+            }
+        }
+        return HWND_TOPMOST;
+    }
+
+    static double qpcNowSec() {
+        LARGE_INTEGER freq{}, now{};
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&now);
+        return freq.QuadPart > 0 ? (double)now.QuadPart / (double)freq.QuadPart : 0.0;
+    }
+
+    void finishCloseCleanup() {
+        page = PAGE_MAIN;
+        selectedSsid.clear();
+        wipePassword();
+        animState = ANIM_NONE;
+        animProgress = 0.0;
+        currentOffY = 0;
+        surf.setOffset(0.0f, 0.0f);
+        if (hwnd) ShowWindow(hwnd, SW_HIDE);
+        backdrop.hide();
+        if (onHidden) onHidden();
+    }
+
+    void applyAnimFrame(bool firstShow) {
+        if (!hwnd) return;
+        const int startY = slideFromTop ? (clipTop - H) : clipBot;
+        int curY = (int)std::lround(startY + (winY - startY) * animProgress);
+        int visTop = std::max(clipTop, curY);
+        int visBot = std::min(clipBot, curY + H);
+        int visH = visBot - visTop;
+        if (visH < 2) {
+            if (firstShow) {
+                visH = std::min(H, std::max(16, (int)std::lround(24.0f * dpi)));
+                visTop = slideFromTop ? clipTop : (clipBot - visH);
+                curY = slideFromTop ? (visTop - H + visH) : visTop;
+            } else {
+                ShowWindow(hwnd, SW_HIDE);
+                backdrop.hide();
+                return;
+            }
+        }
+        currentOffY = curY - visTop;
+        surf.setOffset(0.0f, (float)currentOffY);
+        SetWindowPos(hwnd, insertAfterHwnd(), winX, visTop, W, visH,
+                     SWP_NOACTIVATE | SWP_NOREDRAW | (firstShow ? SWP_SHOWWINDOW : 0));
+        backdrop.placeBehindClipped(hwnd, winX, curY, W, H, clipTop, clipBot, dpi);
+    }
+
     bool open = false;
     bool inMenu = false;
     Page page = PAGE_MAIN;
@@ -888,7 +1032,7 @@ private:
             }
             winX = x;
             winY = wy;
-            SetWindowPos(hwnd, HWND_TOPMOST, x, wy, W, H, SWP_NOACTIVATE);
+            if (animState == ANIM_NONE) SetWindowPos(hwnd, insertAfterHwnd(), x, wy, W, H, SWP_NOACTIVATE);
             surf.resize(W, H);
             return;
         }
@@ -941,7 +1085,7 @@ private:
             }
             winX = x;
             winY = wy;
-            SetWindowPos(hwnd, HWND_TOPMOST, x, wy, W, H, SWP_NOACTIVATE);
+            if (animState == ANIM_NONE) SetWindowPos(hwnd, insertAfterHwnd(), x, wy, W, H, SWP_NOACTIVATE);
             surf.resize(W, H);
             return;
         }
@@ -1060,7 +1204,7 @@ private:
 
         winX = x;
         winY = wy;
-        SetWindowPos(hwnd, HWND_TOPMOST, x, wy, W, H, SWP_NOACTIVATE);
+        if (animState == ANIM_NONE) SetWindowPos(hwnd, insertAfterHwnd(), x, wy, W, H, SWP_NOACTIVATE);
         surf.resize(W, H);
     }
 
@@ -2464,7 +2608,8 @@ private:
                 self->updateActiveDisplay(mon);
                 if (self->open) {
                     self->layoutAndPosition(self->lastAnchorX, self->lastAnchorY, self->lastWorkArea);
-                    self->backdrop.placeBehind(h, self->winX, self->winY, self->W, self->H, self->dpi);
+                    if (self->animState != ANIM_NONE) self->applyAnimFrame(false);
+                    else self->backdrop.placeBehind(h, self->winX, self->winY, self->W, self->H, self->dpi);
                     self->draw();
                 }
                 return 0;
@@ -2474,7 +2619,8 @@ private:
                 if (self->open) {
                     if (self->page == PAGE_WIFI) {
                         self->layoutAndPosition(self->lastAnchorX, self->lastAnchorY, self->lastWorkArea);
-                        self->backdrop.placeBehind(h, self->winX, self->winY, self->W, self->H, self->dpi);
+                        if (self->animState != ANIM_NONE) self->applyAnimFrame(false);
+                        else self->backdrop.placeBehind(h, self->winX, self->winY, self->W, self->H, self->dpi);
                     }
                     self->draw();
                 }
@@ -2494,8 +2640,9 @@ private:
                 }
                 return 0;
             case WM_MOUSEMOVE: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 if (self->dragging == DRAG_BRIGHT) {
                     self->applyBrightnessDrag(x);
                     return 0;
@@ -2535,8 +2682,9 @@ private:
                 }
                 return 0;
             case WM_LBUTTONDOWN: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 int mIdx = -1;
                 const Hit hh = self->hitTest(x, y, &mIdx);
                 self->pressedHit = hh;
@@ -2564,8 +2712,9 @@ private:
                 return 0;
             }
             case WM_LBUTTONUP: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 int mIdx = -1;
                 if (self->dragging != DRAG_NONE) {
                     self->dragging = DRAG_NONE;
@@ -2600,8 +2749,9 @@ private:
                 return 0;
             }
             case WM_RBUTTONUP: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 const float x = (float)GET_X_LPARAM(l);
-                const float y = (float)GET_Y_LPARAM(l);
+                const float y = (float)GET_Y_LPARAM(l) - (float)self->currentOffY;
                 const Hit hh = self->hitTest(x, y);
                 if (hh == HIT_WIFI || hh == HIT_WIFI_ARROW) {
                     self->close();
@@ -2619,8 +2769,10 @@ private:
                 return 0;
             }
             case WM_MOUSEWHEEL: {
+                if (self->animState == ANIM_CLOSING) return 0;
                 POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
                 ScreenToClient(h, &pt);
+                pt.y -= self->currentOffY;
                 if (self->page == PAGE_AUDIO) {
                     int aIdx = -1;
                     const Hit hh = self->hitTest((float)pt.x, (float)pt.y, &aIdx);
@@ -2669,6 +2821,7 @@ private:
                 return 0;
             }
             case WM_CHAR:
+                if (self->animState == ANIM_CLOSING) return 0;
                 if (self->isPasswordBoxVisible()) {
                     const wchar_t ch = (wchar_t)w;
                     if (ch == 0x08) { // Backspace
@@ -2708,6 +2861,7 @@ private:
                 }
                 break;
             case WM_KEYDOWN:
+                if (self->animState == ANIM_CLOSING) return 0;
                 if (w == VK_ESCAPE) {
                     if (self->page == PAGE_WIFI && !self->selectedSsid.empty()) {
                         self->selectedSsid.clear();
@@ -2725,6 +2879,14 @@ private:
                     return 0;
                 }
                 break;
+            case WM_WINDOWPOSCHANGING: {
+                auto* wp = (WINDOWPOS*)l;
+                if (wp && !(wp->flags & SWP_NOZORDER)) {
+                    const HWND ia = self->insertAfterHwnd();
+                    if (ia != HWND_TOPMOST) wp->hwndInsertAfter = ia;
+                }
+                break;
+            }
             case WM_ACTIVATE:
                 if (LOWORD(w) == WA_INACTIVE && !self->inMenu && self->dragging == DRAG_NONE) {
                     self->close();

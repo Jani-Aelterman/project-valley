@@ -729,27 +729,76 @@ inline auto Motore::selezionaVisibile() -> void {
     lScrollObj = std::clamp(lScrollObj, 0.0, lScrollMax());
 }
 
-// icona "App" nel dock: il logo di Windows 11 (quattro riquadri azzurri sfumati) su vetro chiaro
+// icona "App" nel dock: Windows 11 taskbar Start logo (four panes, outer rounded / inner crisp, diagonal gradient)
 inline auto Motore::disegnaIconaApp(const D2D1_RECT_F& r, float alfa, bool scuro) -> void {
     const float d = r.right - r.left;
-    pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.16f * alfa) : D2D1::ColorF(1, 1, 1, 0.82f * alfa));
-    dc->FillRoundedRectangle({r, d * 0.24f, d * 0.24f}, pennello);
-    pennello->SetColor(D2D1::ColorF(0, 0, 0, (scuro ? 0.3f : 0.08f) * alfa));
-    dc->DrawRoundedRectangle({r, d * 0.24f, d * 0.24f}, pennello, 1.0f);
-    const float lato = d * 0.50f, fessura = d * 0.028f, q = (lato - fessura) / 2;
-    const float x0 = (r.left + r.right - lato) / 2, y0 = (r.top + r.bottom - lato) / 2;
-    // una sola sfumatura su tutto il logo, dall'azzurro chiaro in alto a sinistra al blu in basso a destra
-    const D2D1_GRADIENT_STOP fermate[2] = {{0, D2D1::ColorF(0.33f, 0.80f, 1.00f, alfa)}, {1, D2D1::ColorF(0.00f, 0.42f, 0.86f, alfa)}};
-    ID2D1GradientStopCollection* fc = nullptr; ID2D1LinearGradientBrush* sf = nullptr;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(fermate, 2, &fc)))
-        dc->CreateLinearGradientBrush({{x0, y0}, {x0 + lato, y0 + lato}}, fc, &sf);
-    if (!sf) pennello->SetColor(D2D1::ColorF(0.10f, 0.58f, 0.95f, alfa));
-    for (int k = 0; k < 4; k++) {
-        const float x = x0 + (k % 2) * (q + fessura), y = y0 + (k / 2) * (q + fessura);
-        const D2D1_RECT_F p{x, y, x + q, y + q};
-        const float ra = d * 0.012f;
-        if (sf) dc->FillRoundedRectangle({p, ra, ra}, sf); else dc->FillRoundedRectangle({p, ra, ra}, pennello);
+    const float lato = d * 0.78f;
+    const float x0 = (r.left + r.right - lato) * 0.5f;
+    const float y0 = (r.top + r.bottom - lato) * 0.5f;
+
+    const D2D1_GRADIENT_STOP fermate[3] = {
+        {0.00f, scuro ? D2D1::ColorF(0.42f, 0.90f, 0.97f, alfa) : D2D1::ColorF(0.18f, 0.76f, 0.96f, alfa)},
+        {scuro ? 0.48f : 0.50f, scuro ? D2D1::ColorF(0.14f, 0.66f, 0.90f, alfa) : D2D1::ColorF(0.00f, 0.50f, 0.88f, alfa)},
+        {1.00f, scuro ? D2D1::ColorF(0.18f, 0.45f, 0.78f, alfa) : D2D1::ColorF(0.00f, 0.34f, 0.75f, alfa)},
+    };
+    ID2D1GradientStopCollection* fc = nullptr;
+    ID2D1LinearGradientBrush* sf = nullptr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(fermate, 3, &fc))) {
+        dc->CreateLinearGradientBrush({{0.0f, 0.0f}, {1.0f, 1.0f}}, fc, &sf);
     }
+    if (!sf) pennello->SetColor(D2D1::ColorF(0.10f, 0.58f, 0.95f, alfa));
+
+    static ID2D1Factory* cachedFactory = nullptr;
+    static Microsoft::WRL::ComPtr<ID2D1PathGeometry> cachedLogo;
+    if (f2d && (cachedFactory != f2d || !cachedLogo)) {
+        cachedLogo.Reset();
+        cachedFactory = f2d;
+        if (SUCCEEDED(f2d->CreatePathGeometry(&cachedLogo)) && cachedLogo) {
+            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(cachedLogo->Open(&sink)) && sink) {
+                constexpr float gap = 0.075f;
+                constexpr float q = (1.0f - gap) * 0.5f;
+                constexpr float rOut = 0.090f;
+                constexpr float rIn = 0.025f;
+                auto addPane = [&](float px, float py, float rTL, float rTR, float rBR, float rBL) {
+                    const float rx = px + q, by = py + q;
+                    sink->BeginFigure({px + rTL, py}, D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine({rx - rTR, py});
+                    sink->AddArc({{rx, py + rTR}, {rTR, rTR}, 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+                    sink->AddLine({rx, by - rBR});
+                    sink->AddArc({{rx - rBR, by}, {rBR, rBR}, 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+                    sink->AddLine({px + rBL, by});
+                    sink->AddArc({{px, by - rBL}, {rBL, rBL}, 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+                    sink->AddLine({px, py + rTL});
+                    sink->AddArc({{px + rTL, py}, {rTL, rTL}, 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                };
+                addPane(0.0f, 0.0f, rOut, rIn, rIn, rIn);
+                addPane(q + gap, 0.0f, rIn, rOut, rIn, rIn);
+                addPane(0.0f, q + gap, rIn, rIn, rIn, rOut);
+                addPane(q + gap, q + gap, rIn, rIn, rOut, rIn);
+                if (FAILED(sink->Close())) cachedLogo.Reset();
+            } else {
+                cachedLogo.Reset();
+            }
+        }
+    }
+
+    D2D1_MATRIX_3X2_F prev{};
+    dc->GetTransform(&prev);
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(lato, lato) * D2D1::Matrix3x2F::Translation(x0, y0) * prev);
+    ID2D1Brush* br = sf ? (ID2D1Brush*)sf : (ID2D1Brush*)pennello;
+    if (cachedLogo) {
+        dc->FillGeometry(cachedLogo.Get(), br);
+    } else {
+        constexpr float gap = 0.075f, q = (1.0f - gap) * 0.5f, ra = 0.045f;
+        for (int k = 0; k < 4; k++) {
+            const float x = (k % 2) * (q + gap), y = (k / 2) * (q + gap);
+            dc->FillRoundedRectangle({{x, y, x + q, y + q}, ra, ra}, br);
+        }
+    }
+    dc->SetTransform(prev);
+
     if (sf) sf->Release();
     if (fc) fc->Release();
 }

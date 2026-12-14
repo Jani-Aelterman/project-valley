@@ -141,11 +141,41 @@ public:
         SetWindowPos(bgHwnd, fg, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
+    void placeBehindClipped(HWND fg, int winX, int curY, int w, int h, int clipTop, int clipBot, float dpi, float overrideRadius = -1.0f) {
+        if (!ensure() || !fg) return;
+        const int visTop = std::max(clipTop, curY);
+        const int visBot = std::min(clipBot, curY + h);
+        const int visH = visBot - visTop;
+        if (visH < 2) {
+            hide();
+            return;
+        }
+        const auto& p = params();
+        const float rad = (overrideRadius >= 0.0f) ? overrideRadius : cornerRadius(dpi);
+        sfondo.imposta((float)p.blur, p.saturation / 100.0f, dpi, rad, w, h, 0, curY - visTop);
+        SetWindowPos(bgHwnd, fg, winX, visTop, w, visH, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOREDRAW);
+    }
+
     void placeBehindCustom(HWND fg, int x, int y, int w, int h, float dpi, float blur, float sat, float rad,
                            float lumR = 0.0f, float lumG = 0.0f, float lumB = 0.0f, float lumA = 0.0f) {
         if (!ensure() || !fg) return;
         sfondo.imposta(blur, sat, dpi, rad, w, h, 0, 0, lumR, lumG, lumB, lumA);
         SetWindowPos(bgHwnd, fg, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void placeBehindCustomClipped(HWND fg, int winX, int curY, int w, int h, int clipTop, int clipBot, float dpi,
+                                  float blur, float sat, float rad,
+                                  float lumR = 0.0f, float lumG = 0.0f, float lumB = 0.0f, float lumA = 0.0f) {
+        if (!ensure() || !fg) return;
+        const int visTop = std::max(clipTop, curY);
+        const int visBot = std::min(clipBot, curY + h);
+        const int visH = visBot - visTop;
+        if (visH < 2) {
+            hide();
+            return;
+        }
+        sfondo.imposta(blur, sat, dpi, rad, w, h, 0, curY - visTop, lumR, lumG, lumB, lumA);
+        SetWindowPos(bgHwnd, fg, winX, visTop, w, visH, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOREDRAW);
     }
 
     void hide() {

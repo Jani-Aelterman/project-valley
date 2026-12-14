@@ -496,8 +496,15 @@ public:
         leggiOrdineFissate();   // (l'ordine scelto trascinando le icone, #23)
         caricaNascoste();       // (le app nascoste dal dock, PR #20)
         aggiornaApp();
+        const double fuoriAvvio = altezzaDock + MARGINE + 6 * dpi;
+        yNascosto = fuoriAvvio;
+        velNascosto = 0;
+        avvioRimbalzo = true;
+        avvioAttesaFino = adesso() + 0.14;
+        rivelaFino = avvioAttesaFino + 1.6;
         attivo = true;
-        if (vetro && vetro != extVetro) ShowWindow(vetro, SW_SHOWNOACTIVATE);
+        inMovimento = true;
+        if (vetro && vetro != extVetro) SetPropW(vetro, VETRO_FUORI, (HANDLE)1);
 
         ShowWindow(icone, SW_SHOWNOACTIVATE);
         dirty = true;
@@ -558,6 +565,7 @@ public:
 
     // true se il dock deve disegnare il prossimo fotogramma (ingrandimento, rimbalzo, etichetta in movimento)
     bool serveFotogramma() const { return attivo && !nascostoSchermoIntero && !perso && (dirty || inMovimento || pannelloDaDisegnare() || launcherDaDisegnare()); }
+    HMONITOR monitorAttuale() const { return monitor; }
 
     // Il dock va sullo schermo 'verso' (nullptr: schermi cambiati, cioe' risoluzione cambiata, monitor collegato o
     // tolto: resta su quello dov'era se c'e' ancora, altrimenti torna sul principale). Le misure restano quelle dello
@@ -1265,6 +1273,8 @@ private:
     }
     bool vuoleNascondersi = false, rivelato = false, rivelatoI = false;   // dock e isola di stato risalgono separati
     double yNascosto = 0, velNascosto = 0;   // px sotto la posizione normale (dock)
+    bool avvioRimbalzo = false;
+    double avvioAttesaFino = 0;
     double yNascostoI = 0, velNascostoI = 0; // ... e isola di stato
     double rivelaFino = 0, fuoriDal = -1, fuoriDalI = -1;   // comparsa temporanea (per il genio) e da quando il mouse e' lontano
     float zonaDockL = 0, zonaDockR = 0;      // dove sta il dock (coordinate finestra), per capire a chi e' vicino il mouse
@@ -2555,8 +2565,10 @@ private:
             movimento = true;
         }
 
-        // molla dell'ingrandimento: solo col mouse sul dock (non sull'isola di stato)
-        const double obiettivo = (mouseDentro && mouseSulDock) ? 1.0 : 0.0, dt = dtFotogramma / 2;
+        // molla dell'ingrandimento: solo col mouse sul dock (non sull'isola di stato). Ferma col centro di controllo o il
+        // launcher nati dal vetro del dock (PR #47 di CJKaufman)
+        const bool lenteFerma = centroDalDock || launcherDalDock;
+        const double obiettivo = (mouseDentro && mouseSulDock && !lenteFerma) ? 1.0 : 0.0, dt = dtFotogramma / 2;
         const double kMolla = 520, smorz = 2 * std::sqrt(kMolla) * 0.95;
         for (int i = 0; i < 2; i++) { const double acc = kMolla * (obiettivo - lente) - smorz * lenteVel; lenteVel += acc * dt; lente += lenteVel * dt; }
         if (std::abs(obiettivo - lente) < 0.001 && std::abs(lenteVel) < 0.01) { lente = obiettivo; lenteVel = 0; }
@@ -2573,9 +2585,16 @@ private:
             movimento = true;
         }
         // con un pannello del centro di controllo aperto (anche dal notch) il dock resta su; scende quando si chiude
-        const bool giu = !presaDock && (spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu));
-        if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
-        else movimento |= molla(yNascosto, velNascosto, 0, 360, 0.92);
+        if (avvioRimbalzo && t < avvioAttesaFino) {
+            yNascosto = fuori;
+            velNascosto = 0;
+            movimento = true;
+        } else {
+            avvioRimbalzo = false;
+            const bool giu = !presaDock && (spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu));
+            if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
+            else movimento |= molla(yNascosto, velNascosto, 0, 340, 0.42);
+        }
         const bool giuI = spostamento || (vuoleNascondersiI && !rivelatoI && nessunaScheda() && !dockSu);
         if (giuI) movimento |= molla(yNascostoI, velNascostoI, fuori, 260, 0.9);
         else movimento |= molla(yNascostoI, velNascostoI, 0, 360, 0.92);
@@ -2608,7 +2627,7 @@ private:
         dc->BeginDraw();
         dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         piano();   // (il lato dello schermo: vedi base)
-        const float allunga = 0.0f;
+        const float allunga = (float)std::clamp(-velNascosto * 0.010, -3.0 * dpi, 7.0 * dpi);
         const float baseT = std::round(yb - S - PAD - allunga), fondoB = std::round(yb + PAD);
         const float fondoL = std::round(sinistra - PAD + (float)std::min(0.0, tiroX));
         const float fondoR = std::round(sinistra + tot + PAD + (float)std::max(0.0, tiroX));

@@ -64,6 +64,28 @@ public:
     ~Panel() { destroy(); }
 
     HWND handle() const { return hwnd; }
+    bool isAnimating() const { return animIn; }
+    int bottomEdge() const { return (visible && !fsHidden && hwnd) ? (barY + barH) : 0; }
+    HWND bottomMostHandle() const {
+        if (!visible || fsHidden || !hwnd) return nullptr;
+        if (!hasExternalBackdrop() && backdrop.handle() && IsWindowVisible(backdrop.handle())) {
+            return backdrop.handle();
+        }
+        return hwnd;
+    }
+
+    void stepAnimation(double nowSec) {
+        if (!animIn || !hwnd || !visible || fsHidden) return;
+        const double u = std::clamp((nowSec - animStartT) / 0.28, 0.0, 1.0);
+        if (u >= 1.0) {
+            animIn = false;
+            surface.setOffset(0.0f, 0.0f);
+            SetWindowPos(hwnd, HWND_TOPMOST, barX, barY, barW, barH, SWP_NOACTIVATE | SWP_NOREDRAW);
+            placeBackdrop();
+        } else {
+            applySlideFrame(false, u);
+        }
+    }
 
     void init(HINSTANCE inst) {
         if (hwnd) return;
@@ -124,23 +146,38 @@ public:
         );
 
         if (!wantShow) {
+            animIn = false;
             hide();
             return;
         }
 
+        const bool wasVisible = visible;
         if (!hwnd) createWindow();
-        show();
+        visible = true;
+        fsHidden = false;
+        updatePositionAndAppBar(false, wasVisible);
+        if (fgTitle.empty()) {
+            onForegroundChanged(GetForegroundWindow());
+            if (fgTitle.empty()) fgTitle = testi::t(L"Desktop", L"Desktop");
+        }
         pollStatus(true);
         pollClock(true);
         if (coordsChanged) {
             triggerWeatherFetch();
         }
         redraw();
+        if (!wasVisible) {
+            animIn = true;
+            animStartT = qpcNowSec();
+            applySlideFrame(true, 0.06);
+        } else if (!animIn) {
+            placeBackdrop();
+        }
     }
 
     void refreshGlass() {
         if (!visible || fsHidden || !hwnd) return;
-        placeBackdrop();
+        if (!animIn) placeBackdrop();
         redraw();
     }
 
@@ -156,11 +193,26 @@ public:
         if (visible && !fsHidden) redraw();
     }
 
+    bool actionCenterAnchor(int& anchorX, int& anchorY) const {
+        if (!visible || fsHidden || !hwnd) return false;
+        anchorY = barY + barH + (int)std::lround(8.0f * dpi);
+        for (const auto& h : hits) {
+            if (h.mod == Module::ActionCenter) {
+                anchorX = barX + (int)std::lround((h.rc.left + h.rc.right) * 0.5f);
+                return true;
+            }
+        }
+        anchorX = barX + barW - (int)std::lround(180.0f * dpi);
+        return true;
+    }
+
     void setFullscreenHidden(bool hideNow) {
         if (!visible || !hwnd) { fsHidden = false; return; }
         if (fsHidden == hideNow) return;
         fsHidden = hideNow;
         if (fsHidden) {
+            animIn = false;
+            surface.setOffset(0.0f, 0.0f);
             ShowWindow(hwnd, SW_HIDE);
             if (hasExternalBackdrop()) {
                 onSyncExternalBackdrop(0, 0, 0, 0);
@@ -256,6 +308,8 @@ private:
 
     bool visible = false;
     bool fsHidden = false;
+    bool animIn = false;
+    double animStartT = 0.0;
     bool abRegistered = false;
     bool inAppBarUpdate = false;
     RECT lastAppBarRc{};
@@ -448,7 +502,41 @@ private:
         placeBackdrop();
     }
 
+    static double qpcNowSec() {
+        LARGE_INTEGER freq{}, now{};
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&now);
+        return freq.QuadPart > 0 ? (double)now.QuadPart / (double)freq.QuadPart : 0.0;
+    }
+
+    void applySlideFrame(bool firstShow, double u) {
+        if (!hwnd || !visible || fsHidden) return;
+        const double eased = 1.0 - std::pow(1.0 - std::clamp(u, 0.0, 1.0), 3.5);
+        int curY = barY - (int)std::lround((double)barH * (1.0 - eased));
+        int visTop = barY;
+        int visBot = curY + barH;
+        int visH = visBot - visTop;
+        if (visH < 2) {
+            visH = std::min(barH, std::max(2, (int)std::lround(4.0f * dpi)));
+            curY = visTop + visH - barH;
+        }
+        surface.setOffset(0.0f, (float)(curY - visTop));
+        SetWindowPos(hwnd, HWND_TOPMOST, barX, visTop, barW, visH,
+                     SWP_NOACTIVATE | SWP_NOREDRAW | (firstShow ? SWP_SHOWWINDOW : 0));
+        if (hasExternalBackdrop()) {
+            onSyncExternalBackdrop(barX, visTop, barW, visH);
+        } else {
+            const bool dk = isDark();
+            const auto tc = dockglass::taskbarTint(dk);
+            backdrop.placeBehindCustomClipped(hwnd, barX, curY, barW, barH, barY, barY + barH, dpi,
+                                              dockglass::TASKBAR_BLUR, dockglass::TASKBAR_SAT, 0.0f,
+                                              tc.r, tc.g, tc.b, dockglass::taskbarLumOpacity(dk));
+        }
+    }
+
     void hide() {
+        animIn = false;
+        surface.setOffset(0.0f, 0.0f);
         visible = false;
         fsHidden = false;
         unregisterAppBar();
@@ -470,7 +558,7 @@ private:
         lastAppBarRc = {};
     }
 
-    void updatePositionAndAppBar(bool forceAppBar = false) {
+    void updatePositionAndAppBar(bool forceAppBar = false, bool showNow = true) {
         if (!hwnd || inAppBarUpdate) return;
         struct Guard { bool& b; ~Guard() { b = false; } };
         inAppBarUpdate = true;
@@ -542,7 +630,7 @@ private:
             }
         }
 
-        if (visible && !fsHidden) {
+        if (showNow && visible && !fsHidden && !animIn) {
             placeBackdrop();
         }
     }

@@ -207,6 +207,7 @@ private:
     ULONGLONG tScorri = 0;  // ultimo passo dello scorrimento dai bordi
     // diagnostica (registro): movimenti del mouse ricevuti e loro ritardo, ridisegni e loro durata
     int nMosse = 0, nDisegni = 0; DWORD ritardoTot = 0, ritardoMax = 0; double tDisegni = 0;
+    DWORD tVisibile = 0;
 
     Menu(const std::vector<Voce>& v, HWND p, std::function<void(HMENU)> pr) : voci(v), proprietario(p), prepara(pr) {}
     ~Menu() {
@@ -770,6 +771,7 @@ private:
         struct Conta { Conta() { aperti++; } ~Conta() { if (--aperti == 0) chiudiTutti = false; } } conta;
         // Activate menu window so Windows 11 DWM renders active Acrylic/Mica transparency (inactive windows fall back to solid gray)
         ShowWindow(fin, SW_SHOW);
+        tVisibile = GetTickCount();
         SetForegroundWindow(fin);
         disegna();
         SetCapture(fin);
@@ -785,17 +787,17 @@ private:
             if (chiudiTutti) { fine = true; scelta = 0; }   // chiusi tutti da fuori (vedi menu::chiudi)
             if (fine) break;
             if (sottoDaAprire()) continue;   // mouse fermo su una voce col sottomenu
-            if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue; }
+            if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue; }
             // apertura: dissolvenza e scivolata (150 ms)
             if (alfa < 255) {
                 posa((GetTickCount64() - t0) / 150.0);
-                if (!animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+                if (!animazioni() && MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue;
             }
             // animazioni di FluidWin in corso: prima i messaggi in coda, poi un fotogramma (che aspetta il vblank)
             // mouse sulla fascia in alto o in basso: le voci scorrono (un passo ogni 8 ms circa)
-            if (scorriDaiBordi() && !animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+            if (scorriDaiBordi() && !animazioni() && MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue;
             if (animazioni() && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) { passoAnimazioni(); continue; }
-            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 25, QS_ALLINPUT); continue; }
+            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { MsgWaitForMultipleObjectsEx(0, nullptr, 25, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
             if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); break; }
             if (gestisci(msg)) continue;
             TranslateMessage(&msg); DispatchMessageW(&msg);
@@ -853,7 +855,7 @@ private:
                 if (msg.message == WM_MOUSEMOVE) {
                     {   // ritardo del movimento: da quando Windows l'ha generato (msg.time) a adesso
                         const DWORD r = GetTickCount() - msg.time;
-                        if (r < 10000) { nMosse++; ritardoTot += r; ritardoMax = std::max(ritardoMax, r); }
+                        if (r < 10000 && (LONG)(msg.time - tVisibile) >= 0) { nMosse++; ritardoTot += r; ritardoMax = std::max(ritardoMax, r); }
                     }
                     if (padre) controllaPadre();   // mouse tornato sul menu padre, su un'altra voce: il sottomenu si chiude
                     if (fine) return true;
