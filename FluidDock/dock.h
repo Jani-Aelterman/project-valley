@@ -15,6 +15,7 @@
 #include <ws2ipdef.h>
 #include <windows.h>
 #include <windowsx.h>
+#include <sddl.h>
 #include <iphlpapi.h>
 #include <appmodel.h>   // pacchetti delle app dello Store (aumidDalManifesto)
 #include <shellapi.h>
@@ -729,9 +730,11 @@ public:
 
     void chiudi() {
         lettoreMedia.ferma();
-        for (IDWriteTextFormat** f : {&fmtMediaTitolo, &fmtMediaArtista, &fmtMediaIcona}) {
+        for (IDWriteTextFormat** f : {&fmtMediaTitolo, &fmtMediaArtista, &fmtMediaIcona, &fmtRicerca, &fmtSezione, &fmtAppNome, &fmtIconaL}) {
             if (*f) { (*f)->Release(); *f = nullptr; }
         }
+        if (lUtenteAvatar) { lUtenteAvatar->Release(); lUtenteAvatar = nullptr; }
+        lUtenteLetto = false;
         if (avvisiRisparmio) { UnregisterPowerSettingNotification(avvisiRisparmio); avvisiRisparmio = nullptr; }
         fermaIcone();
         fermaNotifiche();
@@ -1368,6 +1371,7 @@ private:
     UINT verBranoMedia = 0xFFFFFFFF;
     double risincronizzaMediaAlle = 0;
     IDWriteTextFormat *fmtMediaTitolo = nullptr, *fmtMediaArtista = nullptr, *fmtMediaIcona = nullptr;
+    IDWriteTextFormat *fmtRicerca = nullptr, *fmtSezione = nullptr, *fmtAppNome = nullptr, *fmtIconaL = nullptr;
 
     const musica::Brano& musicaCorrente() {
         static const musica::Brano vuoto{};
@@ -1687,11 +1691,18 @@ private:
         sinistra(fPiccolo, DWRITE_FONT_WEIGHT_NORMAL, 10.5f, &fmtMediaArtista);
         formato(fIcone, DWRITE_FONT_WEIGHT_NORMAL, 12.0f, &fmtMediaIcona);
         formato(fTesto, DWRITE_FONT_WEIGHT_NORMAL, 11.0f, &fmtNome);
+        sinistra(fTesto, DWRITE_FONT_WEIGHT_NORMAL, 14.0f, &fmtRicerca);
+        sinistra(fTesto, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f, &fmtSezione);
+        formato(fTesto, DWRITE_FONT_WEIGHT_NORMAL, 12.0f, &fmtAppNome);
+        formato(fIcone, DWRITE_FONT_WEIGHT_NORMAL, 14.5f, &fmtIconaL);
         if (!fontOk) return false;
         fmtNotizia->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP); fmtNotizia->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         fmtNotizia->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 17.0f * dpi, 13.5f * dpi);   // righe fisse: ne entrano esattamente due
+        fmtAppNome->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        fmtAppNome->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        fmtAppNome->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 15.5f * dpi, 12.5f * dpi);
         const DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        for (IDWriteTextFormat* f : {fmtNome, fmtSotto, fmtVoce, fmtNotizia, fmtMediaTitolo, fmtMediaArtista}) {
+        for (IDWriteTextFormat* f : {fmtNome, fmtSotto, fmtVoce, fmtNotizia, fmtMediaTitolo, fmtMediaArtista, fmtRicerca, fmtSezione, fmtAppNome}) {
             IDWriteInlineObject* punti = nullptr;
             if (SUCCEEDED(fdw->CreateEllipsisTrimmingSign(f, &punti))) { f->SetTrimming(&tr, punti); punti->Release(); }
         }
@@ -4533,7 +4544,12 @@ private:
     bool lTrascinoBarra = false, lSopraBarra = false;
     float lPresaY = 0; double lPresaScroll = 0;
     int lSel = 0, lSopra = -1;
-    bool lSopraEnergia = false;
+    bool lSopraEnergia = false, lSopraImpostL = false, lSopraProfilo = false;
+    std::wstring lUtenteNome;
+    float lUtenteLarg = 0;
+    ID2D1Bitmap* lUtenteAvatar = nullptr;
+    bool lUtenteLetto = false;
+    static constexpr float L_FOOTER = 52;
     // File e cartelle nel launcher (indice.h; issue #14: "la ricerca mostra solo le app"). Mentre si scrive, 0,2 s dopo
     // l'ultimo tasto, un thread chiede all'indice di Windows; sotto la griglia compare la sezione con i risultati del
     // testo lFileTesto e, in fondo, "Cerca in Esplora file". lFileGen scarta i risultati di un testo vecchio; lFileH e'
@@ -4713,7 +4729,17 @@ private:
 
     void avviaApp(int i);
 
+    float lFooterTop() const;
+
     D2D1_RECT_F rettEnergia() const;
+
+    D2D1_RECT_F rettImpostazioniL() const;
+
+    D2D1_RECT_F rettProfilo() const;
+
+    void caricaProfiloUtente();
+
+    void menuProfilo(POINT pt);
 
     void menuApp(int i, POINT pt);
 
@@ -5071,7 +5097,7 @@ private:
         const LONG cima = verticale() ? o.x + std::lround(pc.x) : o.y + std::lround(pc.y);
         MONITORINFO mi{}; mi.cbSize = sizeof(mi);
         if (!GetMonitorInfoW(MonitorFromPoint({(ic.left + ic.right) / 2, (ic.top + ic.bottom) / 2}, MONITOR_DEFAULTTONEAREST), &mi)) return;
-        ant.apri(finestreInOrdine(v), ic, cima, mi.rcWork, i, icone, lato);
+        ant.apri(finestreInOrdine(v), ic, cima, mi.rcWork, i, icone, lato, sorgenteIcona(v));
         antFuoriT = -1;
         if (registro) { char b[64]; snprintf(b, 64, "dock: anteprime di %zu finestre", v.finestre.size()); scrivi(b); }
     }
@@ -5094,7 +5120,7 @@ private:
             else if (ora - antFuoriT > 0.3) { ant.chiudi(); antFuoriT = -1; }
             return;
         }
-        if (anteprimeAccese && conFinestre && ora - antSopraT >= 0.5) { apriAnteprime(s); return; }
+        if (anteprimeAccese && conFinestre && ora - antSopraT >= 0.4) { apriAnteprime(s); return; }
         if (!mouseDentro) { KillTimer(icone, TIMER_ANTEPRIME); antTimer = false; }   // (mouse via e niente aperto: basta controlli)
     }
 

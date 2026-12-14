@@ -110,6 +110,7 @@ inline const wchar_t* olandese(const wchar_t* en) {
         {L"Shut down", L"Afsluiten"},
         {L"Lock", L"Vergrendelen"},
         {L"Sign out", L"Afmelden"},
+        {L"Account settings", L"Accountinstellingen"},
         {L"Start", L"Start"},
         {L"App", L"App"},
         {L"System sounds", L"Systeemgeluiden"},

@@ -129,7 +129,7 @@ inline auto Motore::raccogliIcone() -> bool {
 inline auto Motore::launcherDaDisegnare() const -> bool { return lAperto && (lDirty || lAnim); }
 
 inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
-    LW = std::ceil(760 * dpi); LH = LHMAX = std::ceil(580 * dpi); LEXTRA = std::ceil(160 * dpi);
+    LW = std::ceil(760 * dpi); LH = LHMAX = std::ceil(612 * dpi); LEXTRA = std::ceil(160 * dpi);
     WNDCLASSW wl{}; wl.lpfnWndProc = procLauncher; wl.hInstance = inst; wl.lpszClassName = L"FluidWin.Launcher";
     wl.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wl);
@@ -269,7 +269,7 @@ inline auto Motore::filtra() -> void {
 // sezione). L'indice LF_ESPLORA della riga "Cerca in Esplora file" e' questo stesso numero
 inline auto Motore::lFileRighe() const -> int {
     if (query.empty()) return -1;
-    const float spazio = LH - 14 * dpi - lGrigliaTop() - lCellaH() - (LF_TESTA + LF_ESPLORA) * dpi;
+    const float spazio = lFooterTop() - 6 * dpi - lGrigliaTop() - lCellaH() - (LF_TESTA + LF_ESPLORA) * dpi;
     const int entrano = std::max(0, (int)std::floor(spazio / (LF_RIGA * dpi)));
     return std::min({(int)lFile.size(), LF_MAX, entrano});
 }
@@ -284,7 +284,7 @@ inline auto Motore::lFileAlto() const -> float {
 inline auto Motore::lFileIn(float x, float y) const -> int {
     const int r = lFileRighe();
     if (r < 0 || x < 16 * dpi || x > LW - 16 * dpi) return -1;
-    const float top = LH - 14 * dpi - (float)lFileH, fondo = LH - 14 * dpi;
+    const float top = lFooterTop() - 6 * dpi - (float)lFileH, fondo = lFooterTop() - 6 * dpi;
     if (y < top || y >= fondo) return -1;
     const float y0 = top + LF_TESTA * dpi;
     if (y < y0) return -1;
@@ -358,9 +358,9 @@ inline auto Motore::disegnaFileLauncher(bool scuro, D2D1_COLOR_F ink) -> bool {
     bool muove = false;
     const int r = lFileRighe();
     if (lFileH < 1) return false;
-    const float top = LH - 14 * dpi - (float)lFileH, fondo = LH - 14 * dpi;
+    const float top = lFooterTop() - 6 * dpi - (float)lFileH, fondo = lFooterTop() - 6 * dpi;
     const D2D1_COLOR_F tenue = {ink.r, ink.g, ink.b, ink.a * 0.6f};
-    const D2D1_COLOR_F blu = scuro ? D2D1::ColorF(0.40f, 0.68f, 1.0f, 1) : D2D1::ColorF(0.0f, 0.42f, 0.95f, 1);
+    const D2D1_COLOR_F blu = accentoWin11(scuro);
     dc->PushAxisAlignedClip({0, top, LW, fondo}, D2D1_ANTIALIAS_MODE_ALIASED);
     // linea sopra, titolo
     pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, 0.08f));
@@ -370,9 +370,15 @@ inline auto Motore::disegnaFileLauncher(bool scuro, D2D1_COLOR_F ink) -> bool {
     auto evidenziaRiga = [&](const D2D1_RECT_F& rr, int k) {
         const bool sopra = k == lSopraFile, scelta = k == lSelFile;
         if (!sopra && !scelta) return;
-        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, sopra ? 0.12f : 0.08f) : D2D1::ColorF(1, 1, 1, sopra ? 0.55f : 0.4f));
-        dc->FillRoundedRectangle({rr, 8 * dpi, 8 * dpi}, pennello);
-        if (scelta) { pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.7f)); dc->DrawRoundedRectangle({rr, 8 * dpi, 8 * dpi}, pennello, 1.5f * dpi); }
+        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, scelta ? 0.09f : 0.07f) : D2D1::ColorF(0, 0, 0, scelta ? 0.065f : 0.045f));
+        dc->FillRoundedRectangle({rr, 5 * dpi, 5 * dpi}, pennello);
+        if (scelta) {
+            pennello->SetColor({blu.r, blu.g, blu.b, 0.85f});
+            dc->DrawRoundedRectangle({rr, 5 * dpi, 5 * dpi}, pennello, 1.5f * dpi);
+        } else {
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.07f) : D2D1::ColorF(0, 0, 0, 0.06f));
+            dc->DrawRoundedRectangle({{rr.left + 0.5f, rr.top + 0.5f, rr.right - 0.5f, rr.bottom - 0.5f}, 4.5f * dpi, 4.5f * dpi}, pennello, 1.0f);
+        }
     };
     float y = top + LF_TESTA * dpi;
     // Righe di un testo vecchio (si sta scrivendo, i risultati nuovi non sono arrivati): restano al loro posto, cosi'
@@ -406,8 +412,13 @@ inline auto Motore::disegnaFileLauncher(bool scuro, D2D1_COLOR_F ink) -> bool {
         evidenziaRiga(rr, r);
         const float cy = y + LF_ESPLORA * dpi / 2, lx = 44 * dpi;
         pennello->SetColor(blu);
-        dc->DrawEllipse({{lx - 2 * dpi, cy - 2 * dpi}, 6 * dpi, 6 * dpi}, pennello, 1.8f * dpi);
-        linea(2.5f, 2.5f, 7, 7, lx, cy);
+        if (fmtIconaL) {
+            const wchar_t g[2] = {L'\uE721', 0};
+            dc->DrawText(g, 1, fmtIconaL, {lx - 12 * dpi, y, lx + 12 * dpi, y + LF_ESPLORA * dpi}, pennello);
+        } else {
+            dc->DrawEllipse({{lx - 2 * dpi, cy - 2 * dpi}, 6 * dpi, 6 * dpi}, pennello, 1.8f * dpi);
+            linea(2.5f, 2.5f, 7, 7, lx, cy);
+        }
         const std::wstring t = testi::t(L"Cerca “", L"Search “") + testi::isola(query) + testi::t(L"” in Esplora file", L"” in File Explorer");
         scrivi(t, fmtVoce, {lx + 24 * dpi, y, LW - 32 * dpi, y + LF_ESPLORA * dpi});
     }
@@ -420,7 +431,7 @@ inline auto Motore::lColonne() const -> float { return 6; }
 
 inline auto Motore::lCellaW() const -> float { return (LW - 48 * dpi) / lColonne(); }
 
-inline auto Motore::lCellaH() const -> float { return 104 * dpi; }
+inline auto Motore::lCellaH() const -> float { return 96 * dpi; }
 
 // zona della barra di scorrimento che si puo' prendere col mouse (larga 16 punti: la barra disegnata e' sottile) e
 // il suo cursore adesso
@@ -433,10 +444,12 @@ inline auto Motore::lCursoreBarra() const -> D2D1_RECT_F {
     return {LW - 18 * dpi, y, LW, y + h};
 }
 
-inline auto Motore::lGrigliaTop() const -> float { return 84 * dpi; }
+inline auto Motore::lFooterTop() const -> float { return LH - L_FOOTER * dpi; }
+
+inline auto Motore::lGrigliaTop() const -> float { return 98 * dpi; }
 
 // (la sezione dei file, quando c'e', sta sotto e la griglia si accorcia della sua altezza animata)
-inline auto Motore::lGrigliaBottom() const -> float { return LH - 14 * dpi - (float)lFileH; }
+inline auto Motore::lGrigliaBottom() const -> float { return lFooterTop() - 6 * dpi - (float)lFileH; }
 
 inline auto Motore::lScrollMax() const -> double {
     const int righe = ((int)filtrate.size() + 5) / 6;
@@ -606,7 +619,79 @@ inline auto Motore::avviaApp(int i) -> void {
     ShellExecuteW(nullptr, L"open", a.avvio.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-inline auto Motore::rettEnergia() const -> D2D1_RECT_F { return {LW - 64 * dpi, 22 * dpi, LW - 24 * dpi, 62 * dpi}; }
+inline auto Motore::rettEnergia() const -> D2D1_RECT_F {
+    return {LW - 56 * dpi, lFooterTop() + 8 * dpi, LW - 20 * dpi, LH - 8 * dpi};
+}
+
+inline auto Motore::rettImpostazioniL() const -> D2D1_RECT_F {
+    return {LW - 100 * dpi, lFooterTop() + 8 * dpi, LW - 64 * dpi, LH - 8 * dpi};
+}
+
+inline auto Motore::rettProfilo() const -> D2D1_RECT_F {
+    const float tw = lUtenteLarg > 0 ? lUtenteLarg : 56 * dpi;
+    const float w = std::clamp(tw + 58 * dpi, 108 * dpi, 260 * dpi);
+    return {20 * dpi, lFooterTop() + 8 * dpi, 20 * dpi + w, LH - 8 * dpi};
+}
+
+inline auto Motore::caricaProfiloUtente() -> void {
+    lUtenteLetto = true;
+    wchar_t un[256] = L"";
+    DWORD unLen = 256;
+    if (GetUserNameW(un, &unLen) && un[0]) lUtenteNome = un;
+    else lUtenteNome = L"User";
+    lUtenteLarg = fmtVoce ? larghezzaTesto(lUtenteNome, fmtVoce) : 56 * dpi;
+
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return;
+    DWORD sz = 0;
+    GetTokenInformation(tok, TokenUser, nullptr, 0, &sz);
+    std::vector<BYTE> buf(sz);
+    LPWSTR sidStr = nullptr;
+    if (sz > 0 && GetTokenInformation(tok, TokenUser, buf.data(), sz, &sz)) {
+        const TOKEN_USER* tu = reinterpret_cast<const TOKEN_USER*>(buf.data());
+        ConvertSidToStringSidW(tu->User.Sid, &sidStr);
+    }
+    CloseHandle(tok);
+    if (!sidStr) return;
+
+    std::wstring picPath;
+    const std::wstring regPath = std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\") + sidStr;
+    LocalFree(sidStr);
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+        for (const wchar_t* val : {L"Image96", L"Image192", L"Image64", L"Image48"}) {
+            wchar_t p[MAX_PATH] = L"";
+            DWORD cb = sizeof(p);
+            if (RegQueryValueExW(hk, val, nullptr, nullptr, reinterpret_cast<LPBYTE>(p), &cb) == ERROR_SUCCESS &&
+                p[0] && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) {
+                picPath = p;
+                break;
+            }
+        }
+        RegCloseKey(hk);
+    }
+    if (picPath.empty() || !dc) return;
+
+    IWICImagingFactory* wic = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic) {
+        IWICBitmapDecoder* dec = nullptr;
+        if (SUCCEEDED(wic->CreateDecoderFromFilename(picPath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+            IWICBitmapFrameDecode* fr = nullptr;
+            if (SUCCEEDED(dec->GetFrame(0, &fr)) && fr) {
+                IWICFormatConverter* cv = nullptr;
+                if (SUCCEEDED(wic->CreateFormatConverter(&cv)) && cv) {
+                    if (SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                        dc->CreateBitmapFromWicBitmap(cv, nullptr, &lUtenteAvatar);
+                    }
+                    cv->Release();
+                }
+                fr->Release();
+            }
+            dec->Release();
+        }
+        wic->Release();
+    }
+}
 
 // Menu di Windows per l'app (lo stesso dello Start), con in cima "Aggiungi al dock"
 inline auto Motore::menuApp(int i, POINT pt) -> void {
@@ -709,11 +794,31 @@ inline auto Motore::aggiungiAlDock(const std::wstring& nome, const std::wstring&
 
 // Accensione: come il pulsante dello Start
 inline auto Motore::menuEnergia(POINT pt) -> void {
-    const int s = (int)menu::mostra({menu::voce(testi::t(L"Sospendi", L"Sleep"), 1), menu::voce(testi::t(L"Riavvia", L"Restart"), 2),
-                                     menu::voce(testi::t(L"Arresta il sistema", L"Shut down"), 3), menu::separatore(),
-                                     menu::voce(testi::t(L"Blocca", L"Lock"), 4), menu::voce(testi::t(L"Disconnetti", L"Sign out"), 5)}, pt, launcher);
+    const int s = (int)menu::mostra({menu::voce(testi::t(L"Sospendi", L"Sleep"), 1, L'\uE708'),
+                                     menu::voce(testi::t(L"Riavvia", L"Restart"), 2, L'\uE777'),
+                                     menu::voce(testi::t(L"Arresta il sistema", L"Shut down"), 3, L'\uE7E8'),
+                                     menu::separatore(),
+                                     menu::voce(testi::t(L"Blocca", L"Lock"), 4, L'\uE72E'),
+                                     menu::voce(testi::t(L"Disconnetti", L"Sign out"), 5, L'\uF3B1')}, pt, launcher, true);
     lSopraEnergia = false; lDirty = true;
     if (s <= 0) return;
+    chiudiLauncher();
+    energia(s);
+}
+
+inline auto Motore::menuProfilo(POINT pt) -> void {
+    const int s = (int)menu::mostra({menu::voce(testi::t(L"Impostazioni account", L"Account settings"), 1, L'\uE77B'),
+                                     menu::separatore(),
+                                     menu::voce(testi::t(L"Blocca", L"Lock"), 4, L'\uE72E'),
+                                     menu::voce(testi::t(L"Disconnetti", L"Sign out"), 5, L'\uF3B1')}, pt, launcher, true);
+    lSopraProfilo = false; lDirty = true;
+    if (s <= 0) return;
+    if (s == 1) {
+        primaDelLauncher = nullptr;
+        chiudiLauncher();
+        ShellExecuteW(nullptr, L"open", L"ms-settings:yourinfo", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     chiudiLauncher();
     energia(s);
 }
@@ -873,64 +978,190 @@ inline auto Motore::renderLauncher() -> bool {
     raccogliIcone();   // (quelle che arrivano dal thread rimettono lDirty)
 
     const bool scuro = temaScuro();
-    const D2D1_COLOR_F ink = scuro ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.88f);
+    if (!lUtenteLetto) caricaProfiloUtente();
+    const D2D1_COLOR_F ink = scuro ? D2D1::ColorF(1, 1, 1, 0.94f) : D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.90f);
+    const D2D1_COLOR_F accent = accentoWin11(scuro);
     dc->SetTarget(bersaglioL);
     dc->BeginDraw();
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
     if (!launcherDalDock) disegnaFondo({0.5f, 0.5f, LW - 0.5f, LH - 0.5f}, scuro);   // (nato dal dock il fondo e' il vetro del dock)
 
-    // pulsante di accensione (sospendi, riavvia, arresta, blocca, disconnetti) a destra della ricerca
+    // Windows 11 Search Pill (full width at top)
     {
-        const D2D1_RECT_F re = rettEnergia();
-        const float cx = (re.left + re.right) / 2, cy = (re.top + re.bottom) / 2, rr = (re.bottom - re.top) / 2;
-        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, lSopraEnergia ? 0.18f : 0.10f) : D2D1::ColorF(1, 1, 1, lSopraEnergia ? 0.85f : 0.6f));
-        dc->FillEllipse({{cx, cy}, rr, rr}, pennello);
-        pennello->SetColor(ink);
-        simboloEnergia(cx, cy);
-    }
-    // campo di ricerca
-    const D2D1_RECT_F rc = {24 * dpi, 22 * dpi, rettEnergia().left - 10 * dpi, 62 * dpi};
-    pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(1, 1, 1, 0.6f));
-    dc->FillRoundedRectangle({rc, 10 * dpi, 10 * dpi}, pennello);
-    pennello->SetColor({ink.r, ink.g, ink.b, 0.55f});
-    const float lx = rc.left + 22 * dpi, ly = (rc.top + rc.bottom) / 2;
-    dc->DrawEllipse({{lx - 2 * dpi, ly - 2 * dpi}, 6 * dpi, 6 * dpi}, pennello, 1.8f * dpi);
-    linea(2.5f, 2.5f, 7, 7, lx, ly);
-    const D2D1_RECT_F rt = {lx + 18 * dpi, rc.top, rc.right - 14 * dpi, rc.bottom};
-    if (query.empty()) scrivi(testi::t(L"Cerca un'app", L"Search for an app"), fmtTitolo, rt);
-    else {
-        pennello->SetColor(ink);
-        scrivi(query, fmtTitolo, rt);
-        // cursore dopo il testo
-        const float lt = larghezzaTesto(query, fmtTitolo);
-        pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.9f));
-        dc->DrawLine({rt.left + lt + 2 * dpi, ly - 9 * dpi}, {rt.left + lt + 2 * dpi, ly + 9 * dpi}, pennello, 1.6f * dpi);
+        const D2D1_RECT_F rc = {24 * dpi, 20 * dpi, LW - 24 * dpi, 56 * dpi};
+        const float rPill = 18 * dpi;
+        pennello->SetColor(scuro ? D2D1::ColorF(0.08f, 0.08f, 0.09f, 0.56f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.82f));
+        dc->FillRoundedRectangle({rc, rPill, rPill}, pennello);
+        pennello->SetColor(!query.empty() ? D2D1::ColorF(accent.r, accent.g, accent.b, 0.65f)
+                                          : (scuro ? D2D1::ColorF(1, 1, 1, 0.09f) : D2D1::ColorF(0, 0, 0, 0.09f)));
+        dc->DrawRoundedRectangle({{rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f}, rPill - 0.5f, rPill - 0.5f}, pennello, 1.0f);
+
+        pennello->SetColor({ink.r, ink.g, ink.b, 0.68f});
+        const float ly = (rc.top + rc.bottom) / 2;
+        if (fmtIconaL) {
+            const wchar_t g[2] = {L'\uE721', 0};
+            dc->DrawText(g, 1, fmtIconaL, {rc.left + 12 * dpi, rc.top, rc.left + 38 * dpi, rc.bottom}, pennello);
+        } else {
+            const float lx = rc.left + 24 * dpi;
+            dc->DrawEllipse({{lx - 2 * dpi, ly - 2 * dpi}, 5.5f * dpi, 5.5f * dpi}, pennello, 1.6f * dpi);
+            linea(2.2f, 2.2f, 6.5f, 6.5f, lx, ly);
+        }
+
+        const D2D1_RECT_F rt = {rc.left + 40 * dpi, rc.top, rc.right - 16 * dpi, rc.bottom};
+        if (query.empty()) {
+            pennello->SetColor({ink.r, ink.g, ink.b, 0.58f});
+            scrivi(testi::t(L"Cerca app, file e cartelle…", L"Search apps, files and folders…"), fmtRicerca ? fmtRicerca : fmtTitolo, rt);
+        } else {
+            IDWriteTextFormat* fQ = fmtRicerca ? fmtRicerca : fmtTitolo;
+            pennello->SetColor(ink);
+            scrivi(query, fQ, rt);
+            const float lt = larghezzaTesto(query, fQ);
+            const float cxCaret = std::min(rt.right - 2 * dpi, rt.left + lt + 2 * dpi);
+            pennello->SetColor(accent);
+            dc->DrawLine({cxCaret, ly - 8.5f * dpi}, {cxCaret, ly + 8.5f * dpi}, pennello, 1.5f * dpi);
+        }
     }
 
-    // griglia delle app
-    dc->PushAxisAlignedClip({0, lGrigliaTop() - 4 * dpi, LW, lGrigliaBottom()}, D2D1_ANTIALIAS_MODE_ALIASED);
-    const float lato = 56 * dpi;
+    // Header row: "All apps" / "Apps" on left
+    {
+        pennello->SetColor(ink);
+        scrivi(query.empty() ? testi::t(L"Tutte le app", L"All apps") : testi::t(L"App", L"Apps"),
+               fmtSezione ? fmtSezione : fmtTitolo, {28 * dpi, 64 * dpi, LW - 28 * dpi, 92 * dpi});
+    }
+
+    // App grid with smooth top/bottom vertical scroll fade
+    const D2D1_RECT_F gridClip = {0, lGrigliaTop() - 2 * dpi, LW, lGrigliaBottom()};
+    const float gridH = gridClip.bottom - gridClip.top;
+    const bool fadeTop = lScroll > 1.0 && gridH > 1.0f;
+    const bool fadeBot = lScroll < lScrollMax() - 1.0 && gridH > 1.0f;
+    ID2D1GradientStopCollection* fadeStops = nullptr;
+    ID2D1LinearGradientBrush* fadeBrush = nullptr;
+    bool pushedFadeLayer = false;
+    if (fadeTop || fadeBot) {
+        const float tTop = fadeTop ? std::clamp((14.0f * dpi) / gridH, 0.01f, 0.35f) : 0.0f;
+        const float tBot = fadeBot ? std::clamp(1.0f - (28.0f * dpi) / gridH, 0.65f, 0.99f) : 1.0f;
+        D2D1_GRADIENT_STOP stops[4]{};
+        UINT32 nStops = 0;
+        if (fadeTop) {
+            stops[nStops++] = {0.0f, D2D1::ColorF(1, 1, 1, 0.0f)};
+            stops[nStops++] = {tTop, D2D1::ColorF(1, 1, 1, 1.0f)};
+        } else {
+            stops[nStops++] = {0.0f, D2D1::ColorF(1, 1, 1, 1.0f)};
+        }
+        if (fadeBot) {
+            stops[nStops++] = {tBot, D2D1::ColorF(1, 1, 1, 1.0f)};
+            stops[nStops++] = {1.0f, D2D1::ColorF(1, 1, 1, 0.0f)};
+        } else {
+            stops[nStops++] = {1.0f, D2D1::ColorF(1, 1, 1, 1.0f)};
+        }
+        if (SUCCEEDED(dc->CreateGradientStopCollection(stops, nStops, &fadeStops)) && fadeStops &&
+            SUCCEEDED(dc->CreateLinearGradientBrush({{0, gridClip.top}, {0, gridClip.bottom}}, fadeStops, &fadeBrush)) && fadeBrush) {
+            dc->PushLayer(D2D1::LayerParameters1(gridClip, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f, fadeBrush), nullptr);
+            pushedFadeLayer = true;
+        }
+    }
+    if (!pushedFadeLayer) dc->PushAxisAlignedClip(gridClip, D2D1_ANTIALIAS_MODE_ALIASED);
+
+    const float lato = 40 * dpi;
+    IDWriteTextFormat* fApp = fmtAppNome ? fmtAppNome : fmtNome;
     for (int i = 0; i < (int)filtrate.size(); i++) {
         const auto r = lCella(i);
         if (r.bottom < lGrigliaTop() - lCellaH() || r.top > lGrigliaBottom() + lCellaH()) continue;
         AppL& a = tutteApp[filtrate[i]];
         const bool sopra = i == lSopra, scelta = i == lSel && !query.empty() && lSelFile < 0;   // (con una riga dei file scelta, solo quella)
         if (sopra || scelta) {
-            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, sopra ? 0.12f : 0.08f) : D2D1::ColorF(1, 1, 1, sopra ? 0.55f : 0.4f));
-            const D2D1_RECT_F h = {r.left + 4 * dpi, r.top + 2 * dpi, r.right - 4 * dpi, r.bottom - 2 * dpi};
-            dc->FillRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello);
-            if (scelta) { pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.7f)); dc->DrawRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello, 1.5f * dpi); }
+            const D2D1_RECT_F h = {r.left + 4 * dpi, r.top + 2 * dpi, r.right - 4 * dpi, r.bottom - 4 * dpi};
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, scelta ? 0.09f : 0.065f) : D2D1::ColorF(0, 0, 0, scelta ? 0.065f : 0.045f));
+            dc->FillRoundedRectangle({h, 5 * dpi, 5 * dpi}, pennello);
+            if (scelta) {
+                pennello->SetColor({accent.r, accent.g, accent.b, 0.85f});
+                dc->DrawRoundedRectangle({h, 5 * dpi, 5 * dpi}, pennello, 1.5f * dpi);
+            } else {
+                pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.07f) : D2D1::ColorF(0, 0, 0, 0.06f));
+                dc->DrawRoundedRectangle({{h.left + 0.5f, h.top + 0.5f, h.right - 0.5f, h.bottom - 0.5f}, 4.5f * dpi, 4.5f * dpi}, pennello, 1.0f);
+            }
         }
         const float cx = (r.left + r.right) / 2;
-        const D2D1_RECT_F ri = {cx - lato / 2, r.top + 12 * dpi, cx + lato / 2, r.top + 12 * dpi + lato};
+        const D2D1_RECT_F ri = {cx - lato / 2, r.top + 10 * dpi, cx + lato / 2, r.top + 10 * dpi + lato};
         if (a.icona) dc->DrawBitmap(a.icona, ri, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         else { pennello->SetColor(D2D1::ColorF(0.5f, 0.5f, 0.55f, 0.5f)); dc->FillRoundedRectangle({ri, lato * 0.22f, lato * 0.22f}, pennello); }
         pennello->SetColor(ink);
-        scrivi(a.nome, fmtNome, {r.left + 6 * dpi, ri.bottom + 6 * dpi, r.right - 6 * dpi, ri.bottom + 24 * dpi});
+        scrivi(a.nome, fApp, {r.left + 6 * dpi, ri.bottom + 7 * dpi, r.right - 6 * dpi, ri.bottom + 39 * dpi});
     }
     if (filtrate.empty()) { pennello->SetColor({ink.r, ink.g, ink.b, 0.5f}); scrivi(testi::t(L"Nessuna app trovata", L"No apps found"), fmtNome, {0, lGrigliaTop() + 40 * dpi, LW, lGrigliaTop() + 70 * dpi}); }
-    dc->PopAxisAlignedClip();
+    if (pushedFadeLayer) dc->PopLayer();
+    else dc->PopAxisAlignedClip();
+    if (fadeBrush) fadeBrush->Release();
+    if (fadeStops) fadeStops->Release();
+
     if (disegnaFileLauncher(scuro, ink)) anim = true;
+    // Windows 11 Start Menu footer bar (user profile on left, Settings & Power buttons on right)
+    {
+        const float ft = lFooterTop();
+        const D2D1_RECT_F rf = launcherDalDock ? D2D1_RECT_F{0, ft, LW, LH} : D2D1_RECT_F{1, ft, LW - 1, LH - 1};
+        pennello->SetColor(scuro ? D2D1::ColorF(0, 0, 0, 0.22f) : D2D1::ColorF(0, 0, 0, 0.035f));
+        if (launcherDalDock) {
+            dc->FillRectangle(rf, pennello);
+        } else {
+            dc->FillRoundedRectangle({rf, 6 * dpi, 6 * dpi}, pennello);
+        }
+        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.08f));
+        dc->DrawLine({0, ft + 0.5f}, {LW, ft + 0.5f}, pennello, 1.0f);
+        if (launcherDalDock && this->lato == 0) {
+            dc->DrawLine({24 * dpi, LH - 0.5f}, {LW - 24 * dpi, LH - 0.5f}, pennello, 1.0f);
+        }
+
+        // Left: User profile (circular avatar + display name)
+        const D2D1_RECT_F rp = rettProfilo();
+        if (lSopraProfilo) {
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.05f));
+            dc->FillRoundedRectangle({rp, 5 * dpi, 5 * dpi}, pennello);
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.07f));
+            dc->DrawRoundedRectangle({{rp.left + 0.5f, rp.top + 0.5f, rp.right - 0.5f, rp.bottom - 0.5f}, 4.5f * dpi, 4.5f * dpi}, pennello, 1.0f);
+        }
+        const float acx = rp.left + 22 * dpi, acy = (rp.top + rp.bottom) / 2, ra = 14 * dpi;
+        const D2D1_RECT_F rAv = {acx - ra, acy - ra, acx + ra, acy + ra};
+        if (lUtenteAvatar && f2d) {
+            ID2D1EllipseGeometry* geo = nullptr;
+            if (SUCCEEDED(f2d->CreateEllipseGeometry({{acx, acy}, ra, ra}, &geo)) && geo) {
+                dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), geo), nullptr);
+                dc->DrawBitmap(lUtenteAvatar, rAv, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                dc->PopLayer();
+                geo->Release();
+            }
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.12f));
+            dc->DrawEllipse({{acx, acy}, ra - 0.5f, ra - 0.5f}, pennello, 1.0f);
+        } else {
+            pennello->SetColor(accent);
+            dc->FillEllipse({{acx, acy}, ra, ra}, pennello);
+            if (fmtIconaL) {
+                pennello->SetColor(D2D1::ColorF(1, 1, 1, 0.96f));
+                const wchar_t g[2] = {L'\uE77B', 0};
+                dc->DrawText(g, 1, fmtIconaL, rAv, pennello);
+            }
+        }
+        pennello->SetColor(ink);
+        scrivi(lUtenteNome, fmtVoce, {rp.left + 44 * dpi, rp.top, rp.right - 10 * dpi, rp.bottom});
+
+        // Right: Settings & Power Fluent buttons with visible subtle button surfaces
+        auto disegnaTastoFooter = [&](const D2D1_RECT_F& r, bool sopra, wchar_t gl, bool isPower) {
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, sopra ? 0.12f : 0.055f)
+                                     : D2D1::ColorF(0, 0, 0, sopra ? 0.08f : 0.04f));
+            dc->FillRoundedRectangle({r, 6 * dpi, 6 * dpi}, pennello);
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, sopra ? 0.15f : 0.085f)
+                                     : D2D1::ColorF(0, 0, 0, sopra ? 0.12f : 0.08f));
+            dc->DrawRoundedRectangle({{r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f}, 5.5f * dpi, 5.5f * dpi}, pennello, 1.0f);
+            pennello->SetColor({ink.r, ink.g, ink.b, 0.94f});
+            if (fmtIconaL) {
+                const wchar_t s[2] = {gl, 0};
+                dc->DrawText(s, 1, fmtIconaL, r, pennello);
+            } else if (isPower) {
+                simboloEnergia((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            }
+        };
+        disegnaTastoFooter(rettImpostazioniL(), lSopraImpostL, L'\uE713', false);
+        disegnaTastoFooter(rettEnergia(), lSopraEnergia, L'\uE7E8', true);
+    }
     // barra di scorrimento sottile, solo se serve; col mouse sopra (o trascinandola) si allarga, come su macOS
     if (lScrollMax() > 0) {
         const D2D1_RECT_F b = lCursoreBarra();
@@ -985,12 +1216,16 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             if (s != d->lSopra) { d->lSopra = s; d->lDirty = true; }
             const int sf = d->lFileIn(x, y);
             if (sf != d->lSopraFile) { d->lSopraFile = sf; d->lDirty = true; }
-            const D2D1_RECT_F re = d->rettEnergia();
-            const bool e = x >= re.left && x < re.right && y >= re.top && y < re.bottom;
+            auto inRect = [&](const D2D1_RECT_F& r) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; };
+            const bool e = inRect(d->rettEnergia());
             if (e != d->lSopraEnergia) { d->lSopraEnergia = e; d->lDirty = true; }
+            const bool im = inRect(d->rettImpostazioniL());
+            if (im != d->lSopraImpostL) { d->lSopraImpostL = im; d->lDirty = true; }
+            const bool pr = inRect(d->rettProfilo());
+            if (pr != d->lSopraProfilo) { d->lSopraProfilo = pr; d->lDirty = true; }
             return 0;
         }
-        case WM_MOUSELEAVE: d->lMouseDentro = false; d->lSopra = -1; d->lSopraFile = -1; d->lSopraEnergia = false; d->lSopraBarra = false; d->lDirty = true; return 0;
+        case WM_MOUSELEAVE: d->lMouseDentro = false; d->lSopra = -1; d->lSopraFile = -1; d->lSopraEnergia = false; d->lSopraImpostL = false; d->lSopraProfilo = false; d->lSopraBarra = false; d->lDirty = true; return 0;
         case WM_TIMER:
             if (w == TIMER_FILE_L) { KillTimer(h, TIMER_FILE_L); d->cercaFileLauncher(); return 0; }
             break;
@@ -998,7 +1233,19 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             if (d->lTrascinoBarra) { d->lTrascinoBarra = false; ReleaseCapture(); d->lDirty = true; return 0; }
             { const D2D1_RECT_F b = d->lRettBarra(); if (d->lScrollMax() > 0 && x >= b.left && x < b.right && y >= b.top && y < b.bottom) return 0; }
             if (y > d->LH) { d->chiudiLauncher(); return 0; }   // clic sotto (durante l'animazione): chiude
-            if (d->lSopraEnergia) { POINT p{(LONG)x, (LONG)y}; ClientToScreen(h, &p); d->menuEnergia(p); return 0; }
+            if (d->lSopraEnergia) {
+                const D2D1_RECT_F re = d->rettEnergia();
+                POINT p{(LONG)re.right, (LONG)(re.top - 4 * d->dpi)}; ClientToScreen(h, &p); d->menuEnergia(p); return 0;
+            }
+            if (d->lSopraImpostL) {
+                d->lSopraImpostL = false; d->primaDelLauncher = nullptr; d->chiudiLauncher();
+                ShellExecuteW(nullptr, L"open", L"ms-settings:", nullptr, nullptr, SW_SHOWNORMAL);
+                return 0;
+            }
+            if (d->lSopraProfilo) {
+                const D2D1_RECT_F rp = d->rettProfilo();
+                POINT p{(LONG)rp.left, (LONG)(rp.top - 4 * d->dpi)}; ClientToScreen(h, &p); d->menuProfilo(p); return 0;
+            }
             const int i = d->lCellaIn(x, y);
             if (i >= 0) d->avviaApp(i);
             else { const int k = d->lFileIn(x, y); if (k >= 0) d->apriFile(k); }

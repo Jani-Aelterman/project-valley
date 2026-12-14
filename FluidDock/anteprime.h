@@ -11,6 +11,7 @@
 #include "vetro.h"
 #include "testi.h"
 #include <dwmapi.h>
+#include <shobjidl.h>
 #include <windowsx.h>
 #include <vector>
 #include <string>
@@ -33,7 +34,7 @@ public:
     // schermo; cima: il bordo interno del dock, una y o ai lati una x; latoDock_: vedi latoDock) e oltre il quale stanno le schede,
     // dentro l'area di lavoro, con le finestre nell'ordine dato (al massimo quelle che
     // entrano in larghezza). dietro: la finestra delle icone del dock, sotto la quale le schede escono e rientrano
-    void apri(const std::vector<HWND>& finestre, RECT icona, LONG cima, RECT area, int indiceIcona, HWND dietro, int latoDock_ = 0) {
+    void apri(const std::vector<HWND>& finestre, RECT icona, LONG cima, RECT area, int indiceIcona, HWND dietro, int latoDock_ = 0, const std::wstring& iconaApp = L"") {
         for (auto& s : schede) s->togliMiniatura();
         // (cima: per il dock ai lati e' una x, il bordo interno; l'ancora sta li', all'altezza dell'icona)
         const POINT ancora = latoDock_ >= 2 ? POINT{cima, (icona.top + icona.bottom) / 2} : POINT{(icona.left + icona.right) / 2, cima};
@@ -46,6 +47,10 @@ public:
         latoDock = std::clamp(latoDock_, 0, 3);
         const int spazio = latoDock >= 2 ? (int)(area.bottom - area.top) : (int)(area.right - area.left);
         const int entrano = std::max(1, (int)((spazio - 8 + GAP * dpi) / (lungoScheda() + GAP * dpi)));
+        std::vector<UINT> fallbackPx; int fallbackW = 0, fallbackH = 0;
+        if (!iconaApp.empty() && iconaApp.rfind(L"*", 0) != 0) {
+            pixelDaPercorso(iconaApp, (int)std::lround(48 * dpi), fallbackW, fallbackH, fallbackPx);
+        }
         n = 0;
         for (HWND h : finestre) {
             if (n >= std::min(entrano, MAX)) break;
@@ -58,23 +63,52 @@ public:
             wchar_t t[256] = L""; GetWindowTextW(h, t, 256);   // (testo interno: per le finestre di un altro processo nessun messaggio)
             s.titolo = t;
             s.ridotta = IsIconic(h) != FALSE;
-            if (!s.ridotta && FAILED(DwmRegisterThumbnail(s.v.fin, h, &s.th))) s.th = nullptr;
-            // proporzioni: quelle della finestra (normale, se e' ridotta)
-            RECT r{};
-            if (s.ridotta) { WINDOWPLACEMENT wp{sizeof(wp)}; if (GetWindowPlacement(h, &wp)) r = wp.rcNormalPosition; }
-            else GetWindowRect(h, &r);
-            const float fw = (float)std::max(1L, r.right - r.left), fh = (float)std::max(1L, r.bottom - r.top);
-            // (un poco rientrata nella scheda, con lo stesso margine attorno: prima la toccava ai lati, richiesta dell'utente)
-            const float sc = std::min((LARGO - 2 * RIENTRO) * dpi / fw, (ALTO - 2 * RIENTRO) * dpi / fh);
-            s.mw = fw * sc; s.mh = fh * sc;
+            // Register live DWM thumbnail even for minimized windows (DWM keeps cached surface on Windows 11)
+            SIZE srcSz{};
+            if (SUCCEEDED(DwmRegisterThumbnail(s.v.fin, h, &s.th)) && s.th &&
+                SUCCEEDED(DwmQueryThumbnailSourceSize(s.th, &srcSz)) && srcSz.cx > 0 && srcSz.cy > 0) {
+                const float fw = (float)srcSz.cx, fh = (float)srcSz.cy;
+                const float sc = std::min((LARGO - 2 * RIENTRO) * dpi / fw, (ALTO - 2 * RIENTRO) * dpi / fh);
+                s.mw = fw * sc; s.mh = fh * sc;
+            } else {
+                s.togliMiniatura();
+                RECT r{};
+                if (s.ridotta) { WINDOWPLACEMENT wp{sizeof(wp)}; if (GetWindowPlacement(h, &wp)) r = wp.rcNormalPosition; }
+                else GetWindowRect(h, &r);
+                const float fw = (float)std::max(1L, r.right - r.left), fh = (float)std::max(1L, r.bottom - r.top);
+                const float sc = std::min((LARGO - 2 * RIENTRO) * dpi / fw, (ALTO - 2 * RIENTRO) * dpi / fh);
+                s.mw = fw * sc; s.mh = fh * sc;
+            }
+            s.rilasciaIcona();
+            s.iconaPx.clear(); s.iconaW = 0; s.iconaH = 0;
+            if (!pixelIconaFinestra(h, s.iconaW, s.iconaH, s.iconaPx) && !fallbackPx.empty()) {
+                s.iconaPx = fallbackPx; s.iconaW = fallbackW; s.iconaH = fallbackH;
+            }
             s.dentro = false; s.sopraX = false; s.su = 0;
             s.xPronta = false;   // (posizione da prendere subito, senza scivolare)
             n++;
         }
         if (n == 0) return;
-        if (!fTitolo || fDpi != dpi) {
-            if (fTitolo) fTitolo->Release();
-            fTitolo = schede[0]->v.formato(12.0f * dpi, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        if (!fTitolo || !fIcona || fDpi != dpi) {
+            if (fTitolo) { fTitolo->Release(); fTitolo = nullptr; }
+            if (fIcona) { fIcona->Release(); fIcona = nullptr; }
+            fTitolo = schede[0]->v.formato(12.5f * dpi, DWRITE_FONT_WEIGHT_NORMAL);
+            if (schede[0]->v.fdw) {
+                IDWriteFactory* fdw = schede[0]->v.fdw;
+                const wchar_t* fIc = L"Segoe Fluent Icons";
+                IDWriteFontCollection* col = nullptr;
+                if (SUCCEEDED(fdw->GetSystemFontCollection(&col, FALSE)) && col) {
+                    UINT32 idx = 0; BOOL ok = FALSE;
+                    col->FindFamilyName(fIc, &idx, &ok);
+                    if (!ok) fIc = L"Segoe MDL2 Assets";
+                    col->Release();
+                }
+                if (SUCCEEDED(fdw->CreateTextFormat(fIc, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                    DWRITE_FONT_STRETCH_NORMAL, 10.0f * dpi, L"it-it", &fIcona)) && fIcona) {
+                    fIcona->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    fIcona->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                }
+            }
             fDpi = dpi;
         }
         // (ai lati la fila e' una colonna: ancoraX, areaL e areaR sono y, y0 e' la x delle schede)
@@ -116,14 +150,24 @@ public:
         for (int i = n - 1; i >= 0; i--) {
             const HWND h = schede[i]->h;
             if (!IsWindow(h) || !IsWindowVisible(h)) togli(h);
-            else if ((IsIconic(h) != FALSE) != schede[i]->ridotta) {
-                // ridotta o ripristinata con la scheda aperta: miniatura al posto della scritta (o il contrario), invece
-                // dello stato preso all'apertura (R20261121-001416-S16)
+            else {
                 Scheda& s = *schede[i];
-                s.ridotta = !s.ridotta;
-                if (s.ridotta) s.togliMiniatura();
-                else if (FAILED(DwmRegisterThumbnail(s.v.fin, h, &s.th))) s.th = nullptr;
-                cambiate = true;
+                const bool rid = IsIconic(h) != FALSE;
+                if (rid != s.ridotta) { s.ridotta = rid; cambiate = true; }
+                wchar_t t[256] = L""; GetWindowTextW(h, t, 256);
+                if (s.titolo != t) { s.titolo = t; cambiate = true; }
+                if (!s.th) {
+                    SIZE srcSz{};
+                    if (SUCCEEDED(DwmRegisterThumbnail(s.v.fin, h, &s.th)) && s.th &&
+                        SUCCEEDED(DwmQueryThumbnailSourceSize(s.th, &srcSz)) && srcSz.cx > 0 && srcSz.cy > 0) {
+                        const float fw = (float)srcSz.cx, fh = (float)srcSz.cy;
+                        const float sc = std::min((LARGO - 2 * RIENTRO) * dpi / fw, (ALTO - 2 * RIENTRO) * dpi / fh);
+                        s.mw = fw * sc; s.mh = fh * sc;
+                        cambiate = true;
+                    } else {
+                        s.togliMiniatura();
+                    }
+                }
             }
             if (!mostrata || chiudendo) return;   // (togli ha chiuso l'ultima)
         }
@@ -155,7 +199,7 @@ public:
             case WM_PAINT: disegna(*s); return true;
             case WM_MOUSEMOVE: {
                 if (!s->dentro) { TRACKMOUSEEVENT tm{sizeof(tm), TME_LEAVE, w, 0}; TrackMouseEvent(&tm); s->dentro = true; avvia(); }
-                const bool sx = s->piena && inX(*s, (float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l));
+                const bool sx = s->dentro && s->piena && inX(*s, (float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l));
                 if (sx != s->sopraX) { s->sopraX = sx; disegna(*s); }
                 return true;
             }
@@ -164,7 +208,7 @@ public:
                 if (chiudendo || i >= n) return true;
                 const HWND h = s->h;
                 // (la x solo a scheda intera: mentre cresce le misure non sono quelle di rettX)
-                if (s->piena && inX(*s, (float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l))) { if (chiudiFinestra) chiudiFinestra(h); }   // (la scheda: riconcilia)
+                if (s->dentro && s->piena && inX(*s, (float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l))) { if (chiudiFinestra) chiudiFinestra(h); }   // (la scheda: riconcilia)
                 else { chiudi(); if (scegli) scegli(h); }
                 return true;
             }
@@ -174,16 +218,94 @@ public:
         return false;
     }
 
-    ~Anteprime() { for (auto& s : schede) s->togliMiniatura(); if (fTitolo) fTitolo->Release(); }
+    ~Anteprime() { for (auto& s : schede) s->togliMiniatura(); if (fTitolo) fTitolo->Release(); if (fIcona) fIcona->Release(); }
 
 private:
-    static constexpr float LARGO = 200, ALTO = 130, TESTA = 30, PAD = 8, GAP = 12, SALITA = 7;
-    static constexpr float RIENTRO = 10;   // margine della miniatura dentro il suo spazio (LARGO x ALTO)
+    static bool pixelDaHicon(HICON hi, int& w, int& h, std::vector<UINT>& px) {
+        if (!hi) return false;
+        ICONINFO ii{};
+        if (!GetIconInfo(hi, &ii)) return false;
+        if (!ii.hbmColor) { if (ii.hbmMask) DeleteObject(ii.hbmMask); return false; }
+        BITMAP bm{};
+        GetObject(ii.hbmColor, sizeof(bm), &bm);
+        w = bm.bmWidth; h = bm.bmHeight;
+        if (w <= 0 || h <= 0) {
+            DeleteObject(ii.hbmColor);
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+            return false;
+        }
+        px.assign((size_t)w * h, 0);
+        BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        HDC scr = GetDC(nullptr);
+        const int got = GetDIBits(scr, ii.hbmColor, 0, h, px.data(), &bi, DIB_RGB_COLORS);
+        bool alfa = false;
+        if (got) {
+            for (UINT p : px) if (p >> 24) { alfa = true; break; }
+            if (!alfa && ii.hbmMask) {
+                std::vector<UINT> mask((size_t)w * h, 0);
+                if (GetDIBits(scr, ii.hbmMask, 0, h, mask.data(), &bi, DIB_RGB_COLORS)) {
+                    for (size_t i = 0; i < px.size(); i++) {
+                        const UINT a = (mask[i] & 0x00FFFFFF) ? 0u : 255u;
+                        px[i] = (a << 24) | (px[i] & 0x00FFFFFF);
+                    }
+                    alfa = true;
+                }
+            }
+        }
+        ReleaseDC(nullptr, scr);
+        DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        if (!got) return false;
+        for (UINT& p : px) {
+            UINT a = alfa ? (p >> 24) : 255;
+            UINT r = ((p >> 16) & 255) * a / 255, g = ((p >> 8) & 255) * a / 255, b = (p & 255) * a / 255;
+            p = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        return true;
+    }
+
+    static bool pixelIconaFinestra(HWND hw, int& w, int& h, std::vector<UINT>& px) {
+        if (!IsWindow(hw)) return false;
+        HICON hi = nullptr;
+        DWORD_PTR res = 0;
+        if (SendMessageTimeoutW(hw, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &res) && res) hi = (HICON)res;
+        if (!hi && SendMessageTimeoutW(hw, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &res) && res) hi = (HICON)res;
+        if (!hi) hi = (HICON)GetClassLongPtrW(hw, GCLP_HICONSM);
+        if (!hi) hi = (HICON)GetClassLongPtrW(hw, GCLP_HICON);
+        return pixelDaHicon(hi, w, h, px);
+    }
+
+    static bool pixelDaPercorso(const std::wstring& percorso, int lato, int& w, int& h, std::vector<UINT>& px) {
+        IShellItemImageFactory* fab = nullptr;
+        if (FAILED(SHCreateItemFromParsingName(percorso.c_str(), nullptr, IID_PPV_ARGS(&fab))) || !fab) return false;
+        HBITMAP hb = nullptr;
+        const HRESULT hr = fab->GetImage({lato, lato}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hb);
+        fab->Release();
+        if (FAILED(hr) || !hb) return false;
+        BITMAP bm{}; GetObject(hb, sizeof(bm), &bm);
+        w = bm.bmWidth; h = bm.bmHeight;
+        if (w <= 0 || h <= 0) { DeleteObject(hb); return false; }
+        px.assign((size_t)w * h, 0);
+        BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        HDC scr = GetDC(nullptr);
+        const int got = GetDIBits(scr, hb, 0, h, px.data(), &bi, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, scr);
+        DeleteObject(hb);
+        if (!got) return false;
+        bool alfa = false;
+        for (UINT p : px) if (p >> 24) { alfa = true; break; }
+        for (UINT& p : px) {
+            UINT a = alfa ? (p >> 24) : 255;
+            UINT r = ((p >> 16) & 255) * a / 255, g = ((p >> 8) & 255) * a / 255, b = (p & 255) * a / 255;
+            p = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        return true;
+    }
+
+    static constexpr float LARGO = 224, ALTO = 132, TESTA = 30, GAP_T = 6, PAD = 10, GAP = 8, SALITA = 0;
+    static constexpr float RIENTRO = 0;
     static constexpr int MAX = 8;
-    // Comparsa (richiesta dell'utente): ogni scheda spunta da dietro l'icona come un quadratino, sale e intanto si
-    // allarga fino alla sua forma; la scomparsa e' lo stesso percorso all'indietro. Una scheda dura CORSA, la successiva
-    // parte SFALSA dopo (si aprono a ventaglio)
-    static constexpr double CORSA = 0.30, SFALSA = 0.035;
+    static constexpr double CORSA = 0.18, SFALSA = 0.025;
     struct Scheda {
         vetro::Finestra v;
         HWND h = nullptr; HTHUMBNAIL th = nullptr;
@@ -196,12 +318,18 @@ private:
         bool xPronta = false;   // x non ancora presa: prima era x < 0, ma sugli schermi a sinistra le x sono negative (R20261121-001416-S17)
         // contenuto disegnato alla misura finale e rimpicciolito nella finestra di adesso (sc, tx, ty), con opacita' op
         float sc = 1, tx = 0, ty = 0, op = 1;
+        std::vector<UINT> iconaPx;
+        int iconaW = 0, iconaH = 0;
+        ID2D1Bitmap* iconaBmp = nullptr;
+        unsigned iconaGiro = 0;
+        void rilasciaIcona() { if (iconaBmp) { iconaBmp->Release(); iconaBmp = nullptr; } }
         void togliMiniatura() { if (th) DwmUnregisterThumbnail(th); th = nullptr; }
         void nascondi() { if (v.fin) ShowWindow(v.fin, SW_HIDE); dentro = false; sopraX = false; piena = false; }
+        ~Scheda() { togliMiniatura(); rilasciaIcona(); }
     };
     std::vector<std::unique_ptr<Scheda>> schede;   // le prime n sono quelle mostrate
     int n = 0;
-    IDWriteTextFormat* fTitolo = nullptr;
+    IDWriteTextFormat *fTitolo = nullptr, *fIcona = nullptr;
     float fDpi = 0, dpi = 1;
     int y0 = 0, iconaDi = -1;
     int latoDock = 0;          // lato del dock (0 basso, 1 alto, 2 sinistra, 3 destra): le schede escono dal lato interno
@@ -214,7 +342,7 @@ private:
 
     double durata() const { return CORSA + std::max(0, n - 1) * SFALSA; }
     int largoScheda() const { return (int)std::lround((LARGO + 2 * PAD) * dpi); }
-    int altoScheda() const { return (int)std::lround((PAD + TESTA + ALTO + PAD) * dpi); }
+    int altoScheda() const { return (int)std::lround((PAD + TESTA + GAP_T + ALTO + PAD) * dpi); }
 
     // posizione giusta della scheda i lungo la fila: centrate sull'icona, dentro l'area di lavoro (ai lati, in colonna:
     // ancoraX, areaL e areaR sono allora y)
@@ -223,9 +351,8 @@ private:
         const double tot = n * lungoScheda() + (n - 1) * GAP * dpi;
         const double x0 = std::clamp((double)ancoraX - tot / 2, (double)areaL + 4, std::max((double)areaL + 4, (double)areaR - 4 - tot));
         return x0 + i * (lungoScheda() + GAP * dpi);
-        return x0 + i * (largoScheda() + GAP * dpi);
     }
-    D2D1_RECT_F rettX() const { return {(LARGO + 2 * PAD - 30) * dpi, (PAD - 2) * dpi, (LARGO + 2 * PAD - 6) * dpi, (PAD + 22) * dpi}; }
+    D2D1_RECT_F rettX() const { return {(PAD + LARGO - 28) * dpi, (PAD + 3) * dpi, (PAD + LARGO) * dpi, (PAD + 27) * dpi}; }
     bool inX(const Scheda&, float x, float y) const { const D2D1_RECT_F r = rettX(); return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
     // Animazione al ritmo dello schermo, sempre sulla stessa finestra (la prima scheda creata): le schede cambiano
@@ -262,47 +389,27 @@ private:
 
     void aggiorna() {
         const int LW = largoScheda(), LH = altoScheda();
-        // quadrato di partenza: grande quanto l'icona, al suo centro, nascosto dietro di lei. Piu' piccolo (sotto ~45 px)
-        // il vetro di Windows lo disegnava come un disco chiaro con un rombo scuro dentro (ripresa a 30 fps)
-        // Con gli angoli rotondi di Windhawk (raggio 24) un quadrato largo circa 2 raggi diventa un disco: almeno 2,6 raggi
-        const double lato = std::max({8.0, (double)std::min(iconaR.right - iconaR.left, iconaR.bottom - iconaR.top),
-                                      2.6 * raggio::vetro() * dpi});
-        const double icx = (iconaR.left + iconaR.right) / 2.0, icy = (iconaR.top + iconaR.bottom) / 2.0;
         for (int i = 0; i < n; i++) {
             Scheda& s = *schede[i];
-            // (xPronta, non il segno di x: sugli schermi a sinistra x e' negativa, e una scheda riusata all'apertura
-            // per un'altra app teneva la x positiva di prima per un fotogramma, R20261121-115814-S3 e S17)
             if (!s.xPronta) { s.x = xGiusta(i); s.xPronta = true; }
-            // avanzamento di questa scheda (le altre partono un poco dopo; all'indietro rientra prima l'ultima)
             const double r = std::clamp((g * durata() - i * SFALSA) / CORSA, 0.0, 1.0);
-            const double sale = vetro::uscita(r);                               // dal centro dell'icona al suo posto
-            // prima il quadrato sale senza cambiare misura (cambiarla a ogni fotogramma fa arrivare il contenuto un
-            // fotogramma dopo, e accanto al quadrato piccolo si vedeva una falce di vetro chiaro), poi si allarga
-            const double cresce = vetro::uscita(std::clamp((r - 0.35) / 0.65, 0.0, 1.0));
-            const int alza = (int)std::lround(SALITA * dpi * s.su);
-            // (dal lato interno del dock: sopra, sotto, a destra o a sinistra; s.x e' la posizione lungo la fila)
-            double fx = s.x + LW / 2.0, fy = y0 - alza + LH / 2.0;            // centro della scheda intera
-            if (latoDock == 1) fy = y0 + alza + LH / 2.0;
-            else if (latoDock >= 2) { fx = y0 + (latoDock == 2 ? alza : -alza) + LW / 2.0; fy = s.x + LH / 2.0; }
-            const double w = lato + (LW - lato) * cresce, h = lato + (LH - lato) * cresce;
-            const bool vert = latoDock >= 2;   // (ai lati la scheda esce di traverso subito e si allarga lungo la colonna)
-            const double cx = icx + (fx - icx) * (vert ? sale : cresce), cy = icy + (fy - icy) * (vert ? cresce : sale);
-            const int iw = std::max(1, (int)std::lround(w)), ih = std::max(1, (int)std::lround(h));
-            s.piena = r >= 1 && iw == LW && ih == LH;
-            // dietro le icone mentre esce o rientra; intera, in cima (la finestra del dock e' piu' alta delle icone e,
-            // davanti, prenderebbe i clic sulle schede che le stanno sopra)
-            s.v.posiziona((int)std::lround(cx - w / 2), (int)std::lround(cy - h / 2), iw, ih,
-                          s.piena || !hDietro || !IsWindow(hDietro) ? HWND_TOPMOST : hDietro);
-            s.v.alfa(r / 0.12);   // (compare subito: all'inizio e' nascosta dall'icona)
-            s.sc = std::min((float)iw / LW, (float)ih / LH);
-            s.tx = (iw - LW * s.sc) / 2; s.ty = (ih - LH * s.sc) / 2;
-            s.op = (float)liscia((cresce - 0.55) / 0.4);   // il contenuto compare quando la scheda e' quasi intera
+            const double ease = vetro::uscita(r);
+            const double off = (1.0 - ease) * 10.0 * dpi;
+            double px = s.x, py = (double)y0;
+            if (latoDock == 0) py += off;
+            else if (latoDock == 1) py -= off;
+            else if (latoDock == 2) px -= off;
+            else px += off;
+            s.piena = !chiudendo && r >= 0.4;
+            s.v.posiziona((int)std::lround(px), (int)std::lround(py), LW, LH, HWND_TOPMOST);
+            s.sc = 1.0f; s.tx = 0.0f; s.ty = 0.0f;
+            s.op = (float)liscia(r);
             if (s.th) {
-                const float mx = (LARGO / 2 + PAD) * dpi, my = (PAD + TESTA + ALTO / 2) * dpi;
+                const float mx = (PAD + LARGO / 2) * dpi, my = (PAD + TESTA + GAP_T + ALTO / 2) * dpi;
                 DWM_THUMBNAIL_PROPERTIES p{};
                 p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
-                p.rcDestination = {(LONG)std::lround(s.tx + (mx - s.mw / 2) * s.sc), (LONG)std::lround(s.ty + (my - s.mh / 2) * s.sc),
-                                   (LONG)std::lround(s.tx + (mx + s.mw / 2) * s.sc), (LONG)std::lround(s.ty + (my + s.mh / 2) * s.sc)};
+                p.rcDestination = {(LONG)std::lround(mx - s.mw / 2), (LONG)std::lround(my - s.mh / 2),
+                                   (LONG)std::lround(mx + s.mw / 2), (LONG)std::lround(my + s.mh / 2)};
                 p.fVisible = s.op > 0.01f; p.opacity = (BYTE)std::lround(255 * std::clamp(s.op, 0.0f, 1.0f)); p.fSourceClientAreaOnly = FALSE;
                 DwmUpdateThumbnailProperties(s.th, &p);
             }
@@ -313,35 +420,73 @@ private:
     void disegna(Scheda& s) {
         if (!mostrata || !s.v.fin || !IsWindowVisible(s.v.fin) || !s.v.inizia()) return;
         const float d = dpi;
-        // velo un po' piu' chiaro (o scuro) quando la scheda e' alzata: si vede che e' quella che si sceglie
+        // Richer translucent Windows 11 Acrylic tint + subtle hover brighten + crisp 1px inner Fluent border
+        s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, 0.24f) : D2D1::ColorF(0.96f, 0.96f, 0.98f, 0.28f));
+        s.v.rt->FillRectangle({0, 0, (float)s.v.W, (float)s.v.H}, s.v.pen);
         if (s.su > 0.01) {
-            s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.07f * (float)s.su) : D2D1::ColorF(1, 1, 1, 0.25f * (float)s.su));
+            s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.05f * (float)s.su) : D2D1::ColorF(0, 0, 0, 0.03f * (float)s.su));
             s.v.rt->FillRectangle({0, 0, (float)s.v.W, (float)s.v.H}, s.v.pen);
         }
+        {
+            const float rad = std::max(0.0f, s.v.raggio() - 0.5f);
+            s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.09f + 0.06f * (float)s.su)
+                                        : D2D1::ColorF(0, 0, 0, 0.08f + 0.05f * (float)s.su));
+            s.v.rt->DrawRoundedRectangle({{0.5f, 0.5f, (float)s.v.W - 0.5f, (float)s.v.H - 0.5f}, rad, rad}, s.v.pen, 1.0f);
+        }
         if (s.op > 0.01f) {
-            // il contenuto alla misura finale, rimpicciolito nella scheda che cresce, con la sua opacita'
-            s.v.rt->SetTransform(D2D1::Matrix3x2F::Scale(s.sc, s.sc) * D2D1::Matrix3x2F::Translation(s.tx, s.ty));
+            if (!s.iconaPx.empty() && (!s.iconaBmp || s.iconaGiro != s.v.giroRt)) {
+                s.rilasciaIcona();
+                const D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                s.v.rt->CreateBitmap(D2D1::SizeU((UINT32)s.iconaW, (UINT32)s.iconaH), s.iconaPx.data(), (UINT32)s.iconaW * 4, &bp, &s.iconaBmp);
+                s.iconaGiro = s.v.giroRt;
+            }
             s.v.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                     D2D1::IdentityMatrix(), s.op), nullptr);
-            s.v.testo(s.titolo.empty() ? std::wstring(L"—") : s.titolo, fTitolo, {(PAD + 4) * d, PAD * d, (LARGO + 2 * PAD - 34) * d, (PAD + TESTA) * d}, s.v.inchiostro());
-            // "x": cerchio rosso quando il mouse e' sopra
+            if (s.iconaBmp) {
+                const float iy = (PAD + (TESTA - 16) / 2.0f) * d;
+                s.v.rt->DrawBitmap(s.iconaBmp, {PAD * d, iy, (PAD + 16) * d, iy + 16 * d}, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
             const D2D1_RECT_F rx = rettX();
-            const float cx = (rx.left + rx.right) / 2, cy = (rx.top + rx.bottom) / 2;
-            if (s.sopraX) { s.v.pen->SetColor(D2D1::ColorF(0.95f, 0.30f, 0.25f, 0.95f)); s.v.rt->FillEllipse({{cx, cy}, 10 * d, 10 * d}, s.v.pen); }
-            s.v.pen->SetColor(s.sopraX ? D2D1::ColorF(1, 1, 1, 1) : s.v.inchiostro(0.7f));
-            s.v.rt->DrawLine({cx - 4 * d, cy - 4 * d}, {cx + 4 * d, cy + 4 * d}, s.v.pen, 1.6f * d);
-            s.v.rt->DrawLine({cx + 4 * d, cy - 4 * d}, {cx - 4 * d, cy + 4 * d}, s.v.pen, 1.6f * d);
-            // finestra ridotta: niente miniatura di DWM, un riquadro con la scritta
-            if (!s.th) {
-                const float mx = (LARGO / 2 + PAD) * d, my = (PAD + TESTA + ALTO / 2) * d;
-                const D2D1_RECT_F m = {mx - s.mw / 2, my - s.mh / 2, mx + s.mw / 2, my + s.mh / 2};
-                s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.05f));
-                s.v.rt->FillRoundedRectangle({m, 8 * d, 8 * d}, s.v.pen);
-                s.v.testo(s.ridotta ? testi::t(L"Ridotta a icona", L"Minimized") : testi::t(L"Anteprima non disponibile", L"No preview"),
-                          fTitolo, {m.left + 10 * d, m.top, m.right - 10 * d, m.bottom}, s.v.inchiostro(0.6f));
+            const float titleRight = s.su > 0.05 ? (rx.left - 6 * d) : ((PAD + LARGO) * d);
+            const D2D1_COLOR_F titleCol = s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.96f) : D2D1::ColorF(0.08f, 0.08f, 0.10f, 0.92f);
+            s.v.testo(s.titolo.empty() ? std::wstring(L"—") : s.titolo, fTitolo,
+                      {(s.iconaBmp ? PAD + 24 : PAD) * d, PAD * d, titleRight, (PAD + TESTA) * d}, titleCol);
+            // Windows 11 close button: appears only on card hover
+            if (s.su > 0.01) {
+                const float xa = (float)std::clamp(s.su, 0.0, 1.0);
+                if (s.sopraX) {
+                    s.v.pen->SetColor(D2D1::ColorF(0xC4 / 255.0f, 0x2B / 255.0f, 0x1C / 255.0f, 0.96f * xa));
+                    s.v.rt->FillRoundedRectangle({rx, 4 * d, 4 * d}, s.v.pen);
+                }
+                s.v.pen->SetColor(s.sopraX ? D2D1::ColorF(1, 1, 1, xa) : s.v.inchiostro(0.85f * xa));
+                if (fIcona) {
+                    const wchar_t g[2] = {L'\uE8BB', 0};
+                    s.v.rt->DrawText(g, 1, fIcona, rx, s.v.pen);
+                } else {
+                    const float cx = (rx.left + rx.right) / 2, cy = (rx.top + rx.bottom) / 2;
+                    s.v.rt->DrawLine({cx - 3.5f * d, cy - 3.5f * d}, {cx + 3.5f * d, cy + 3.5f * d}, s.v.pen, 1.25f * d);
+                    s.v.rt->DrawLine({cx + 3.5f * d, cy - 3.5f * d}, {cx - 3.5f * d, cy + 3.5f * d}, s.v.pen, 1.25f * d);
+                }
+            }
+            const float mx = (PAD + LARGO / 2) * d, my = (PAD + TESTA + GAP_T + ALTO / 2) * d;
+            const D2D1_RECT_F m = {mx - s.mw / 2, my - s.mh / 2, mx + s.mw / 2, my + s.mh / 2};
+            if (s.th) {
+                s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.08f));
+                s.v.rt->DrawRectangle({m.left - 0.5f, m.top - 0.5f, m.right + 0.5f, m.bottom + 0.5f}, s.v.pen, 1.0f);
+            } else {
+                s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                s.v.rt->FillRoundedRectangle({m, 6 * d, 6 * d}, s.v.pen);
+                s.v.pen->SetColor(s.v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.07f));
+                s.v.rt->DrawRoundedRectangle({{m.left + 0.5f, m.top + 0.5f, m.right - 0.5f, m.bottom - 0.5f}, 5.5f * d, 5.5f * d}, s.v.pen, 1.0f);
+                if (s.iconaBmp) {
+                    const float isz = 36 * d;
+                    s.v.rt->DrawBitmap(s.iconaBmp, {mx - isz / 2, my - isz / 2, mx + isz / 2, my + isz / 2}, 0.92f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                } else {
+                    s.v.testo(s.ridotta ? testi::t(L"Ridotta a icona", L"Minimized") : testi::t(L"Anteprima non disponibile", L"No preview"),
+                              fTitolo, {m.left + 10 * d, m.top, m.right - 10 * d, m.bottom}, s.v.inchiostro(0.6f));
+                }
             }
             s.v.rt->PopLayer();
-            s.v.rt->SetTransform(D2D1::Matrix3x2F::Identity());
         }
         s.v.finisci();
     }
