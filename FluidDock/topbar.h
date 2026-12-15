@@ -227,12 +227,12 @@ public:
 
     void onForegroundChanged(HWND fg) {
         if (!fg || fg == hwnd) return;
-        DWORD pid = 0;
-        GetWindowThreadProcessId(fg, &pid);
-        if (pid == GetCurrentProcessId()) return;
-
         wchar_t cls[96]{};
         GetClassNameW(fg, cls, 96);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId() && wcscmp(cls, L"ProjectValley.SettingsWindow") != 0) return;
+
         if (!wcsncmp(cls, L"NextValley.", 11) || !wcscmp(cls, L"Shell_TrayWnd") ||
             !wcscmp(cls, L"NotifyIconOverflowWindow")) {
             return;
@@ -297,6 +297,7 @@ private:
     dockglass::Backdrop backdrop;
     dockglass::NoiseBrush noise;
     IWICImagingFactory* wic = nullptr;
+    ID2D1Bitmap* pvLogoBmp = nullptr;
 
     IDWriteTextFormat* fmtText = nullptr;
     IDWriteTextFormat* fmtAppText = nullptr;
@@ -455,6 +456,7 @@ private:
         wc.hInstance = hInst;
         wc.lpszClassName = L"NextValley.WinUI3TopPanel";
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
         RegisterClassW(&wc);
         registered = true;
     }
@@ -712,6 +714,7 @@ private:
     }
 
     void clearIcons() {
+        if (pvLogoBmp) { pvLogoBmp->Release(); pvLogoBmp = nullptr; }
         for (auto& kv : appIcons) if (kv.second) kv.second->Release();
         appIcons.clear();
         for (auto& kv : weatherIcons) if (kv.second) kv.second->Release();
@@ -737,6 +740,22 @@ private:
             conv->Release();
         }
         return bmp;
+    }
+
+    ID2D1Bitmap* getPvLogo() {
+        if (pvLogoBmp) return pvLogoBmp;
+        if (!surface.dc) return nullptr;
+        ensureWic();
+        if (!wic) return nullptr;
+        HICON hi = (HICON)LoadImageW(hInst ? hInst : GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR);
+        if (!hi) return nullptr;
+        IWICBitmap* wb = nullptr;
+        if (SUCCEEDED(wic->CreateBitmapFromHICON(hi, &wb)) && wb) {
+            pvLogoBmp = loadBitmapFromWicSource(wb);
+            wb->Release();
+        }
+        DestroyIcon(hi);
+        return pvLogoBmp;
     }
 
     ID2D1Bitmap* getAppIcon(const std::wstring& exe) {
@@ -1329,6 +1348,7 @@ private:
                     const float icoSz = 16.0f * dpi;
                     const float cy = (h.rc.top + h.rc.bottom) * 0.5f;
                     ID2D1Bitmap* abmp = getAppIcon(fgExe);
+                    if (!abmp) abmp = getPvLogo();
                     if (abmp) {
                         dc->DrawBitmap(abmp, D2D1::RectF(x, cy - icoSz * 0.5f, x + icoSz, cy + icoSz * 0.5f));
                     } else if (fmtIconSm) {

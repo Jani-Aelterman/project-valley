@@ -915,6 +915,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = hostWndProc;
     wc.hInstance = inst;
+    wc.hIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, 256, 256, LR_DEFAULTCOLOR);
     wc.lpszClassName = HOST_CLASS;
     RegisterClassW(&wc);
     gHostWnd = CreateWindowExW(0, HOST_CLASS, L"Project Valley", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
@@ -1013,6 +1014,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (gDockOk) {
             gDock.segnaCambiamento();
             gDock.controllaFinestre(true);
+        }
+        if (gSettings.isOpen() && GetForegroundWindow() == gSettings.handle()) {
+            gTopPanel.onForegroundChanged(gSettings.handle());
         }
     };
     gSettings.onRestartApp = []() {

@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    
+    <clipPath id="tile-clip">
+      <rect x="18" y="16" width="220" height="220" rx="50" />
+    </clipPath>
+
+    
+    <filter id="tile-shadow" x="0" y="0" width="256" height="256" filterUnits="userSpaceOnUse">
+      <feOffset dx="0" dy="5" in="SourceAlpha" result="off" />
+      <feGaussianBlur stdDeviation="6" in="off" result="blur" />
+      <feFlood flood-color="#001833" flood-opacity="0.32" result="color" />
+      <feComposite in="color" in2="blur" operator="in" result="shadow" />
+      <feMerge>
+        <feMergeNode in="shadow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <filter id="wing-shadow" x="0" y="0" width="256" height="256" filterUnits="userSpaceOnUse">
+      <feOffset dx="-4" dy="4" in="SourceAlpha" result="off" />
+      <feGaussianBlur stdDeviation="6" in="off" result="blur" />
+      <feFlood flood-color="#001A38" flood-opacity="0.4" result="color" />
+      <feComposite in="color" in2="blur" operator="in" result="shadow" />
+      <feMerge>
+        <feMergeNode in="shadow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <filter id="dock-shadow" x="0" y="0" width="256" height="256" filterUnits="userSpaceOnUse">
+      <feOffset dx="0" dy="6" in="SourceAlpha" result="off" />
+      <feGaussianBlur stdDeviation="7" in="off" result="blur" />
+      <feFlood flood-color="#00152B" flood-opacity="0.4" result="color" />
+      <feComposite in="color" in2="blur" operator="in" result="shadow" />
+      <feMerge>
+        <feMergeNode in="shadow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <linearGradient id="sky-bg" x1="18" y1="16" x2="238" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B63CE" />
+      <stop offset="48%" stop-color="#0078D4" />
+      <stop offset="100%" stop-color="#00366B" />
+    </linearGradient>
+
+    
+    <radialGradient id="sun-glow" cx="128" cy="108" r="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8CEEFF" stop-opacity="0.65" />
+      <stop offset="42%" stop-color="#38B6FF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0078D4" stop-opacity="0" />
+    </radialGradient>
+
+    
+    <linearGradient id="wing-left" x1="18" y1="72" x2="160" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4DD2FF" stop-opacity="0.95" />
+      <stop offset="55%" stop-color="#0E86E5" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#004C94" stop-opacity="1" />
+    </linearGradient>
+
+    
+    <linearGradient id="wing-right" x1="238" y1="72" x2="96" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#80EEFF" stop-opacity="0.96" />
+      <stop offset="48%" stop-color="#2CA6FF" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#0056A6" stop-opacity="0.98" />
+    </linearGradient>
+
+    
+    <linearGradient id="ridge-highlight" x1="238" y1="72" x2="48" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+
+    
+    <linearGradient id="panel-acrylic" x1="128" y1="34" x2="128" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14" />
+    </linearGradient>
+
+    
+    <linearGradient id="dock-acrylic" x1="128" y1="170" x2="128" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.44" />
+      <stop offset="100%" stop-color="#E6F5FF" stop-opacity="0.22" />
+    </linearGradient>
+
+    
+    <linearGradient id="glass-stroke" x1="128" y1="34" x2="128" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.16" />
+    </linearGradient>
+
+    <linearGradient id="dock-stroke" x1="128" y1="170" x2="128" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.82" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.18" />
+    </linearGradient>
+
+    <linearGradient id="tile-stroke" x1="18" y1="16" x2="238" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="18" y="16" width="220" height="220" rx="50" fill="url(#sky-bg)" filter="url(#tile-shadow)" />
+
+  
+  <g clip-path="url(#tile-clip)">
+    
+    <circle cx="128" cy="108" r="88" fill="url(#sun-glow)" />
+
+    
+    <path d="M 18 72 C 66 94, 108 130, 152 174 L 208 236 L 18 236 Z" fill="url(#wing-left)" />
+    <path d="M 18 72 C 66 94, 108 130, 152 174" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="1.5" />
+
+    
+    <path d="M 238 72 C 190 94, 148 130, 104 174 L 48 236 L 238 236 Z" fill="url(#wing-right)" filter="url(#wing-shadow)" />
+    <path d="M 238 72 C 190 94, 148 130, 104 174 L 48 236" stroke="url(#ridge-highlight)" stroke-width="1.5" />
+
+    
+    <g>
+      <rect x="56" y="34" width="144" height="18" rx="9" fill="url(#panel-acrylic)" stroke="url(#glass-stroke)" stroke-width="1.2" />
+      <rect x="66" y="40.5" width="16" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.65" />
+      <rect x="112" y="40.5" width="32" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.92" />
+      <circle cx="175" cy="43" r="2.5" fill="#FFFFFF" fill-opacity="0.7" />
+      <rect x="181" y="40.5" width="9" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.78" />
+    </g>
+
+    
+    <g>
+      <rect x="50" y="170" width="156" height="44" rx="18" fill="url(#dock-acrylic)" stroke="url(#dock-stroke)" stroke-width="1.5" filter="url(#dock-shadow)" />
+
+      
+      <g fill="#FFFFFF" fill-opacity="0.96">
+        <rect x="67" y="182" width="9" height="9" rx="2.2" />
+        <rect x="78" y="182" width="9" height="9" rx="2.2" />
+        <rect x="67" y="193" width="9" height="9" rx="2.2" />
+        <rect x="78" y="193" width="9" height="9" rx="2.2" />
+      </g>
+
+      
+      <rect x="101" y="182" width="20" height="20" rx="5.5" fill="#FFFFFF" fill-opacity="0.92" />
+      <rect x="106" y="206.5" width="10" height="2.5" rx="1.25" fill="#7CEEFF" />
+
+      
+      <rect x="135" y="182" width="20" height="20" rx="5.5" fill="#FFFFFF" fill-opacity="0.72" />
+      <rect x="143" y="206.5" width="4" height="2.5" rx="1.25" fill="#FFFFFF" fill-opacity="0.65" />
+
+      
+      <rect x="169" y="182" width="20" height="20" rx="5.5" fill="#FFFFFF" fill-opacity="0.54" />
+    </g>
+  </g>
+
+  
+  <rect x="18.75" y="16.75" width="218.5" height="218.5" rx="49.25" stroke="url(#tile-stroke)" stroke-width="1.5" />
+</svg>

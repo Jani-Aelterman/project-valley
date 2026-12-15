@@ -48,6 +48,7 @@
         <Content Include="Assets\StoreLogo.png" />
         <Content Include="Assets\Wide310x150Logo.scale-200.png" />
         <Content Include="Assets\Project-Valley-Logo.png" />
+        <Content Include="Assets\Project-Valley-Logo.svg" />
         <Content Include="Assets\Project-Valley-Logo-Rounded.png">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
