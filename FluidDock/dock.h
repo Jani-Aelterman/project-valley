@@ -24,6 +24,7 @@
 #include <propkey.h>
 #include <propvarutil.h>
 #include <dwmapi.h>
+#include <powrprof.h>
 #include "raggio.h"
 #include "sistema.h"
 #include "vetro.h"
@@ -1275,6 +1276,7 @@ public:
     bool barraSalvata = true;   // StatoBarra scritto nel registro (fluidwin.cpp): senza, la barra non va a scomparsa
     HWND extVetro = nullptr;    // Optional external WinUI 3 DesktopAcrylicController HWND (managed by NextValleyDock)
     std::function<void(int, int, int, int)> onSyncExtVetro;
+    std::function<void()> apriRicerca;
     bool extVetroVisible = false;
     void portaIconeInCima() {
         if (attivo && icone && !nascostoSchermoIntero) {
@@ -4720,6 +4722,30 @@ public:
 
     void apriLauncher();
 
+    void apriMenuWinX() {
+        if (!attivo || !icone) return;
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        HMONITOR mon = monitor ? monitor : MonitorFromRect(&schermo, MONITOR_DEFAULTTOPRIMARY);
+        GetMonitorInfoW(mon, &mi);
+
+        POINT pt{mi.rcWork.left + (LONG)(12 * dpi), mi.rcWork.bottom - (LONG)(12 * dpi)};
+        const auto pos = posizioniRiposo();
+        for (size_t idx = 0; idx < voci.size() && idx < pos.size(); idx++) {
+            if (!voci[idx].uscente && voci[idx].avvio == AVVIO_LAUNCHER) {
+                const RECT sr = aSchermo({pos[idx], yBaseRiposo() - S, pos[idx] + S, yBaseRiposo()});
+                switch (lato) {
+                    case 1: pt = {sr.left, sr.bottom + (LONG)(10 * dpi)}; break;
+                    case 2: pt = {sr.right + (LONG)(10 * dpi), sr.top}; break;
+                    case 3: pt = {sr.left - (LONG)(10 * dpi), sr.top}; break;
+                    default: pt = {sr.left, std::min(sr.top, mi.rcWork.bottom) - (LONG)(10 * dpi)}; break;
+                }
+                break;
+            }
+        }
+        mostraMenuWinX(pt, lato == 0);
+    }
+
 private:
     void chiudiLauncher();
 
@@ -5185,8 +5211,101 @@ private:
         if (desktopCoda.empty()) KillTimer(icone, TIMER_DESKTOP);
     }
 
+    void mostraMenuWinX(POINT pt, bool versoAlto) {
+        ant.chiudi();
+        if (lAperto) chiudiLauncher();
+        SetForegroundWindow(icone);
+
+        const auto T = [](const wchar_t* nl, const wchar_t* en) -> std::wstring {
+            return testi::attuale() == testi::NEDERLANDS ? nl : en;
+        };
+
+        SYSTEM_POWER_STATUS sps{};
+        const bool hasBattery = GetSystemPowerStatus(&sps) && (sps.BatteryFlag & 128) == 0;
+
+        std::vector<menu::Voce> vv;
+        vv.push_back(menu::voce(T(L"Geïnstalleerde apps", L"Installed apps"), 1));
+        if (hasBattery) vv.push_back(menu::voce(T(L"Mobiliteitscentrum", L"Mobility Center"), 2));
+        vv.push_back(menu::voce(T(L"Energiebeheer", L"Power Options"), 3));
+        vv.push_back(menu::voce(T(L"Logboeken", L"Event Viewer"), 4));
+        vv.push_back(menu::voce(T(L"Systeem", L"System"), 5));
+        vv.push_back(menu::voce(T(L"Apparaatbeheer", L"Device Manager"), 6));
+        vv.push_back(menu::voce(T(L"Netwerkverbindingen", L"Network Connections"), 7));
+        vv.push_back(menu::voce(T(L"Schijfbeheer", L"Disk Management"), 8));
+        vv.push_back(menu::voce(T(L"Computerbeheer", L"Computer Management"), 9));
+        vv.push_back(menu::voce(L"Terminal", 10));
+        vv.push_back(menu::voce(T(L"Terminal (Beheerder)", L"Terminal (Admin)"), 11));
+        vv.push_back(menu::separatore());
+        vv.push_back(menu::voce(T(L"Taakbeheer", L"Task Manager"), 12));
+        vv.push_back(menu::voce(T(L"Instellingen", L"Settings"), 13));
+        vv.push_back(menu::voce(T(L"Verkenner", L"File Explorer"), 14));
+        vv.push_back(menu::voce(T(L"Zoeken", L"Search"), 15));
+        vv.push_back(menu::voce(T(L"Uitvoeren", L"Run"), 16));
+        vv.push_back(menu::separatore());
+
+        HMENU subPower = CreatePopupMenu();
+        AppendMenuW(subPower, MF_STRING, 101, T(L"Afmelden", L"Sign out").c_str());
+        AppendMenuW(subPower, MF_STRING, 102, T(L"Slaapstand", L"Sleep").c_str());
+        AppendMenuW(subPower, MF_STRING, 103, T(L"Afsluiten", L"Shut down").c_str());
+        AppendMenuW(subPower, MF_STRING, 104, T(L"Opnieuw opstarten", L"Restart").c_str());
+        menu::Voce vp = menu::voce(T(L"Afsluiten of afmelden", L"Shut down or sign out"), 0);
+        vp.sotto = subPower;
+        vv.push_back(vp);
+        vv.push_back(menu::voce(T(L"Bureaublad", L"Desktop"), 17));
+
+        const int s = (int)menu::mostra(vv, pt, icone, versoAlto);
+        DestroyMenu(subPower);
+
+        auto findTerminal = []() -> const wchar_t* {
+            wchar_t tmp[MAX_PATH] = L"";
+            return SearchPathW(nullptr, L"wt.exe", nullptr, MAX_PATH, tmp, nullptr) ? L"wt.exe" : L"powershell.exe";
+        };
+        auto openUri = [](const wchar_t* target) {
+            ShellExecuteW(nullptr, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
+        };
+
+        switch (s) {
+            case 1:  openUri(L"ms-settings:appsfeatures"); break;
+            case 2:  openUri(L"mblctr.exe"); break;
+            case 3:  openUri(L"ms-settings:powersleep"); break;
+            case 4:  openUri(L"eventvwr.msc"); break;
+            case 5:  openUri(L"ms-settings:about"); break;
+            case 6:  openUri(L"devmgmt.msc"); break;
+            case 7:  openUri(L"ms-settings:network"); break;
+            case 8:  openUri(L"diskmgmt.msc"); break;
+            case 9:  openUri(L"compmgmt.msc"); break;
+            case 10: openUri(findTerminal()); break;
+            case 11: ShellExecuteW(nullptr, L"runas", findTerminal(), nullptr, nullptr, SW_SHOWNORMAL); break;
+            case 12: openUri(L"taskmgr.exe"); break;
+            case 13: openUri(L"ms-settings:"); break;
+            case 14: openUri(L"explorer.exe"); break;
+            case 15:
+                if (apriRicerca) apriRicerca();
+                else openUri(L"search-ms:");
+                break;
+            case 16:
+                ShellExecuteW(nullptr, L"open", L"explorer.exe", L"shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}", nullptr, SW_SHOWNORMAL);
+                break;
+            case 17:
+                if (!finestreDelDock().empty()) mostraDesktop();
+                else if (desktopRipristinabile()) ripristinaDesktop();
+                break;
+            case 101: ExitWindowsEx(EWX_LOGOFF, 0); break;
+            case 102: SetSuspendState(FALSE, FALSE, FALSE); break;
+            case 103: ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /t 0", nullptr, SW_HIDE); break;
+            case 104: ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/r /t 0", nullptr, SW_HIDE); break;
+            default: break;
+        }
+    }
+
     void menu(int i, POINT pt) {
         ant.chiudi();   // (il menu prende il posto delle anteprime)
+        if (i >= 0 && i < (int)voci.size() && !voci[i].uscente && voci[i].avvio == AVVIO_LAUNCHER) {
+            POINT anchor = puntoMenu(pt);
+            if (lato == 0) anchor.x = pt.x - (LONG)(20 * dpi);
+            mostraMenuWinX(anchor, lato == 0);
+            return;
+        }
         // Spazio vuoto del dock, launcher e centro di controllo: le impostazioni di FluidWin. Prima il tasto destro li'
         // non faceva niente, e le impostazioni si aprivano solo dal centro di controllo, dalla ricerca o dall'icona
         // nell'area di notifica (nascosta con la barra di Windows): difficili da trovare

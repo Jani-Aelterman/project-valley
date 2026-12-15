@@ -80,6 +80,7 @@ static void postBackdropSync(UINT msg, int x, int y, int w, int h) {
 }
 static const UINT WM_NVD_OPEN_SEARCH = WM_APP + 8;
 static const UINT WM_NVD_HOTKEY_ACTION_CENTER = WM_APP + 9;
+static const UINT WM_NVD_HOTKEY_WINX = WM_APP + 10;
 
 static void openSettingsWindow() {
     gSettings.open(gInst);
@@ -169,6 +170,15 @@ static LRESULT CALLBACK onLowLevelKey(int code, WPARAM w, LPARAM l) {
                     gWinWithOther = true;
                     gWinMask = true;
                     PostMessageW(gHostWnd, WM_NVD_HOTKEY_ACTION_CENTER, 0, 0);
+                    return 1;
+                }
+
+                // Pure Win + X -> open Windows 11 Quick Link menu above dock Start button
+                if (k->vkCode == 'X' && curMods == 8 && gUseDockStartMenu.load(std::memory_order_relaxed) && gDockOk) {
+                    gCapturedVk = 'X';
+                    gWinWithOther = true;
+                    gWinMask = true;
+                    PostMessageW(gHostWnd, WM_NVD_HOTKEY_WINX, 0, 0);
                     return 1;
                 }
             }
@@ -658,6 +668,19 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         gTopPanel.setActionCenterOpen(gActionCenter.isOpen());
         return 0;
     }
+    if (m == WM_NVD_HOTKEY_WINX) {
+        if (gSearch.aperta()) gSearch.chiudi(false);
+        if (gTray.isOpen()) {
+            gTray.close();
+            gTopPanel.setTrayOpen(false);
+        }
+        if (gActionCenter.isOpen()) {
+            gActionCenter.close();
+            gTopPanel.setActionCenterOpen(false);
+        }
+        if (gDockOk) gDock.apriMenuWinX();
+        return 0;
+    }
     if (m == WM_TIMER && w == 2) {
         gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
         return 0;
@@ -918,6 +941,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             }
         };
         gDock.impostazioni = [](const RECT*) { openSettingsWindow(); };
+        gDock.apriRicerca = []() {
+            if (gSearchEnabled.load(std::memory_order_relaxed)) gSearch.apri();
+        };
         gDock.esci = []() {
             if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
                 PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);

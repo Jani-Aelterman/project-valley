@@ -1142,6 +1142,9 @@ private:
             addCard("info_win", CTRL_NONE, 0xE765,
                 L(L"Windows-toets", L"Windows key"),
                 L(L"Druk kort op de Windows-toets om het Startmenu direct boven het dock te openen.", L"Press the Windows key to open the Start menu directly above the dock."));
+            addCard("info_winx", CTRL_NONE, 0xE712,
+                L"Win + X",
+                L(L"Opent het snelkoppelingsmenu (ook via rechtermuisklik op de startknop in het dock).", L"Opens the Quick Link menu (also via right-click on the Start button in the dock)."));
             addCard("info_wina", CTRL_NONE, 0,
                 L"Win + A",
                 L(L"Opent het Project Valley Actiecentrum wanneer dit is ingeschakeld bij Bovenpaneel.", L"Opens the Project Valley Action Center when enabled under Top panel."), 64.0f, ICON_ACTION_CENTER);
