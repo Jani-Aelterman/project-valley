@@ -25,6 +25,7 @@
 
 #include "ritmo.h"
 #include "taskbar.h"
+#include "autostart.h"
 #include "dock.h"
 #include "menu.h"
 #include "ricerca.h"
@@ -700,15 +701,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         int argc = 0;
         wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         DWORD guardianPid = 0;
+        bool runService = false;
+        bool runSetAutostart = false;
+        int asMode = 0, asElev = 0;
         for (int i = 1; argv && i < argc; i++) {
             if (!wcscmp(argv[i], L"--guardian") && i + 1 < argc) {
                 guardianPid = wcstoul(argv[++i], nullptr, 10);
+                break;
+            } else if (!wcscmp(argv[i], L"--service")) {
+                runService = true;
+                break;
+            } else if (!wcscmp(argv[i], L"--set-autostart") && i + 2 < argc) {
+                runSetAutostart = true;
+                asMode = _wtoi(argv[++i]);
+                asElev = _wtoi(argv[++i]);
                 break;
             }
         }
         if (argv) LocalFree(argv);
         if (guardianPid != 0) {
             return taskbar::runGuardian(guardianPid);
+        }
+        if (runService) {
+            return autostart::runServiceMain();
+        }
+        if (runSetAutostart) {
+            return autostart::runElevatedCli(asMode, asElev);
         }
     }
 

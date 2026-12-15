@@ -29,6 +29,7 @@
 #include "vetro.h"
 #include "menu.h"
 #include "testi.h"
+#include "autostart.h"
 
 namespace settings {
 
@@ -328,7 +329,8 @@ private:
     bool recordingShortcut = false;
 
     // Cached settings values (live synced with HKCU\SOFTWARE\NextValleyDock)
-    bool stStartWithWindows = false;
+    autostart::Mode stAutostartMode = autostart::MODE_OFF;
+    bool stAutostartElevated = false;
     std::wstring stLanguage = L"Default";
     std::wstring stTheme = L"System";
 
@@ -529,35 +531,9 @@ private:
         return out;
     }
 
-    bool readStartWithWindows() {
-        wchar_t buf[512] = L"";
-        DWORD sz = sizeof(buf);
-        if (RegGetValueW(HKEY_CURRENT_USER, RUN_ROOT, L"ProjectValley", RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS) return true;
-        sz = sizeof(buf);
-        if (RegGetValueW(HKEY_CURRENT_USER, RUN_ROOT, L"NextValleyDock", RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS) return true;
-        return false;
-    }
-
-    void writeStartWithWindows(bool on) {
-        HKEY k = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, RUN_ROOT, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
-        RegDeleteValueW(k, L"NextValleyDock");
-        if (on) {
-            wchar_t exe[MAX_PATH] = L"";
-            DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            if (n > 0 && n < MAX_PATH) {
-                std::wstring val = L"\"" + std::wstring(exe) + L"\" --autostart";
-                RegSetValueExW(k, L"ProjectValley", 0, REG_SZ, (const BYTE*)val.c_str(), (DWORD)((val.size() + 1) * sizeof(wchar_t)));
-            }
-        } else {
-            RegDeleteValueW(k, L"ProjectValley");
-        }
-        RegCloseKey(k);
-        stStartWithWindows = on;
-    }
-
     void loadAllState() {
-        stStartWithWindows = readStartWithWindows();
+        stAutostartMode = autostart::detectCurrentMode();
+        stAutostartElevated = autostart::readElevatedPref();
         stLanguage = regStr(L"Language", L"Default");
         stTheme = regStr(L"Theme", L"System");
         loadAccentAndTheme();
@@ -597,7 +573,7 @@ private:
         stSearchVk = regDword(L"SearchShortcutKey", VK_SPACE);
         stSearchEdgeGlow = regDword(L"SearchEdgeGlow", 1) != 0;
 
-        syncToggleTarget("start_win", stStartWithWindows, true);
+        syncToggleTarget("autostart_elev", stAutostartElevated, true);
         syncToggleTarget("top_show", stShowTopPanel, true);
         syncToggleTarget("top_batt", stShowBatteryPct, true);
         syncToggleTarget("top_tray", stUseCustomTray, true);
@@ -730,6 +706,32 @@ private:
             wb->Release();
         }
         wic->Release();
+    }
+
+    std::wstring autostartModeLabel() const {
+        switch (stAutostartMode) {
+            case autostart::MODE_REGISTRY: return L(L"Standaard (Register)", L"Standard (Registry)");
+            case autostart::MODE_TASK:     return L(L"Snel (Taakplanner)", L"Fast (Task Scheduler)");
+            case autostart::MODE_SERVICE:  return L(L"Instant (Service)", L"Instant (Service)");
+            default:                       return L(L"Uit", L"Off");
+        }
+    }
+
+    std::wstring autostartModeDesc() const {
+        switch (stAutostartMode) {
+            case autostart::MODE_REGISTRY:
+                return L(L"Standaard (Register) — geen admin nodig, Windows-opstartvertraging (~5–20s).",
+                         L"Standard (Registry) — no admin needed, Windows startup delay (~5–20s).");
+            case autostart::MODE_TASK:
+                return L(L"Snel (Taakplanner) — start zonder opstartvertraging (~1–2s bij aanmelden).",
+                         L"Fast (Task Scheduler) — launches with zero startup delay (~1–2s at logon).");
+            case autostart::MODE_SERVICE:
+                return L(L"Instant (Windows Service) — start direct met Windows (<0,5s, vereist eenmalig admin).",
+                         L"Instant (Windows Service) — launches immediately with Windows (<0.5s, requires one-time admin).");
+            default:
+                return L(L"Uitgeschakeld — start Project Valley handmatig.",
+                         L"Disabled — launch Project Valley manually.");
+        }
     }
 
     std::wstring languageLabel() const {
@@ -904,10 +906,18 @@ private:
         if (curPage == PAGE_GENERAL) {
             addSection(L(L"Systeem", L"System"));
             {
-                auto& c = addCard("start_win", CTRL_TOGGLE, 0xE7E8,
+                auto& c = addCard("autostart_mode", CTRL_COMBO, 0xE7E8,
                     L(L"Opstarten met Windows", L"Start with Windows"),
-                    L(L"Project Valley automatisch starten bij het aanmelden.", L"Launch Project Valley automatically when you sign in."));
-                c.boolVal = stStartWithWindows;
+                    autostartModeDesc());
+                c.extra = autostartModeLabel();
+            }
+            if (stAutostartMode == autostart::MODE_TASK || stAutostartMode == autostart::MODE_SERVICE) {
+                auto& c = addCard("autostart_elev", CTRL_TOGGLE, 0xE83D,
+                    L(L"Starten met verhoogde rechten (Admin)", L"Launch with elevated privileges"),
+                    L(L"Nodig om admin-vensters (zoals Taakbeheer) via het dock te beheren. Uit = slepen vanuit Verkenner blijft werken.",
+                      L"Allows managing admin windows (like Task Manager) from the dock. Off = keeps Explorer drag-and-drop working."),
+                    72.0f);
+                c.boolVal = stAutostartElevated;
             }
             {
                 auto& c = addCard("language", CTRL_COMBO, 0xE774,
@@ -1853,7 +1863,24 @@ private:
             voci.push_back(v);
         };
 
-        if (id == "language") {
+        if (id == "autostart_mode") {
+            addOpt(L(L"Uit", L"Off"),                                         1, stAutostartMode == autostart::MODE_OFF);
+            addOpt(L(L"Standaard (Register)", L"Standard (Registry)"),         2, stAutostartMode == autostart::MODE_REGISTRY);
+            addOpt(L(L"Snel (Taakplanner)", L"Fast (Task Scheduler)"),         3, stAutostartMode == autostart::MODE_TASK);
+            addOpt(L(L"Instant (Service)", L"Instant (Service)"),              4, stAutostartMode == autostart::MODE_SERVICE);
+            UINT c = menu::mostra(voci, pt, hwnd);
+            if (c) {
+                autostart::Mode target = (autostart::Mode)(c - 1);
+                if (target != stAutostartMode) {
+                    autostart::applyMode(target, stAutostartElevated, hwnd);
+                    stAutostartMode = autostart::detectCurrentMode();
+                    stAutostartElevated = autostart::readElevatedPref();
+                    syncToggleTarget("autostart_elev", stAutostartElevated, true);
+                    rebuildLayout();
+                    redraw();
+                }
+            }
+        } else if (id == "language") {
             addOpt(L(L"Systeemstandaard", L"System default"), 1, _wcsicmp(stLanguage.c_str(), L"Default") == 0);
             addOpt(L"Nederlands", 2, _wcsicmp(stLanguage.c_str(), L"nl-NL") == 0);
             addOpt(L"English",    3, _wcsicmp(stLanguage.c_str(), L"en-US") == 0);
@@ -1943,9 +1970,17 @@ private:
             setRegDword(regName, b ? 1 : 0);
             animateToggle(id, b);
         };
-        if (id == "start_win") {
-            writeStartWithWindows(!stStartWithWindows);
-            animateToggle(id, stStartWithWindows);
+        if (id == "autostart_elev") {
+            bool targetElev = !stAutostartElevated;
+            if (autostart::applyMode(stAutostartMode, targetElev, hwnd)) {
+                stAutostartElevated = targetElev;
+                animateToggle(id, stAutostartElevated);
+            }
+            stAutostartMode = autostart::detectCurrentMode();
+            stAutostartElevated = autostart::readElevatedPref();
+            rebuildLayout();
+            redraw();
+            return;
         } else if (id == "top_show") {
             flip(stShowTopPanel, L"ShowTopPanel");
             if (stShowTopPanel) setRegDword(L"UseNativeTopPanel", 1);

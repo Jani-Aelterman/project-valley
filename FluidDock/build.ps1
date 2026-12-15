@@ -36,7 +36,7 @@ try {
     & $rc /nologo /fo "$resFile" "$rcFile"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    & $cl /nologo /std:c++20 /EHsc /utf-8 /W1 @optFlags /DUNICODE /D_UNICODE main.cpp "$resFile" "/Fe:$outExe" /link /SUBSYSTEM:WINDOWS d3d11.lib dxgi.lib dxguid.lib dcomp.lib d3dcompiler.lib d2d1.lib dwrite.lib dwmapi.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib version.lib propsys.lib uuid.lib iphlpapi.lib windowscodecs.lib runtimeobject.lib powrprof.lib shlwapi.lib shcore.lib setupapi.lib winmm.lib dxva2.lib winhttp.lib comdlg32.lib bcrypt.lib advapi32.lib wlanapi.lib
+    & $cl /nologo /std:c++20 /EHsc /utf-8 /W1 @optFlags /DUNICODE /D_UNICODE main.cpp "$resFile" "/Fe:$outExe" /link /SUBSYSTEM:WINDOWS d3d11.lib dxgi.lib dxguid.lib dcomp.lib d3dcompiler.lib d2d1.lib dwrite.lib dwmapi.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib version.lib propsys.lib uuid.lib iphlpapi.lib windowscodecs.lib runtimeobject.lib powrprof.lib shlwapi.lib shcore.lib setupapi.lib winmm.lib dxva2.lib winhttp.lib comdlg32.lib bcrypt.lib advapi32.lib wlanapi.lib wtsapi32.lib userenv.lib
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
