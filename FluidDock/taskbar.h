@@ -216,7 +216,7 @@ inline void startGuardian() {
     CloseHandle(pi.hProcess);
 }
 
-inline int runGuardian(DWORD parentPid) {
+inline int runGuardian(DWORD parentPid, void (*onUnexpectedExit)() = nullptr) {
     HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
     HANDLE hClean = OpenEventW(SYNCHRONIZE, FALSE, cleanExitEventName(parentPid).c_str());
 
@@ -240,6 +240,10 @@ inline int runGuardian(DWORD parentPid) {
             return 0;
         }
         CloseHandle(hClean);
+    }
+
+    if (onUnexpectedExit) {
+        onUnexpectedExit();
     }
 
     // Parent exited unexpectedly: restore AppBars and Windows taskbar

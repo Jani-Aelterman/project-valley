@@ -30,6 +30,7 @@
 #include "menu.h"
 #include "testi.h"
 #include "autostart.h"
+#include "updater.h"
 
 namespace settings {
 
@@ -39,11 +40,38 @@ inline constexpr const wchar_t* SETTINGS_CLASS = L"ProjectValley.SettingsWindow"
 
 class Window {
 public:
+    enum UpdateUiState {
+        UPD_IDLE = 0,
+        UPD_CHECKING,
+        UPD_UP_TO_DATE,
+        UPD_AVAILABLE,
+        UPD_DOWNLOADING,
+        UPD_READY_RESTART,
+        UPD_ERROR
+    };
+
     std::function<void()> onSettingsChanged;
     std::function<void(bool)> onRecordingChanged;
     std::function<void()> onRestartApp;
     std::function<void()> onExitApp;
     std::function<void()> onWindowStateChanged;
+    std::function<void()> onCheckUpdates;
+    std::function<void()> onInstallUpdate;
+    std::function<void()> onOpenReleasePage;
+
+    void setUpdateStatus(UpdateUiState state, const std::wstring& detail,
+                         const std::wstring& version = L"", int progressPct = 0,
+                         bool downloadFailed = false) {
+        updState = state;
+        updDetail = detail;
+        if (!version.empty()) updVersion = version;
+        updProgressPct = std::clamp(progressPct, 0, 100);
+        updDownloadFailed = downloadFailed;
+        if (isOpen()) {
+            rebuildLayout();
+            redraw();
+        }
+    }
 
     ~Window() { destroy(); }
 
@@ -366,6 +394,14 @@ private:
     DWORD stSearchMods = 1;
     DWORD stSearchVk = VK_SPACE;
     bool stSearchEdgeGlow = true;
+    bool stAutoCheckUpdates = true;
+
+    UpdateUiState updState = UPD_IDLE;
+    std::wstring updDetail;
+    std::wstring updVersion;
+    std::wstring updCurrentVer;
+    int updProgressPct = 0;
+    bool updDownloadFailed = false;
 
     std::unordered_map<std::string, ToggleAnim> toggleAnim;
     std::vector<NavItem> navItems;
@@ -572,8 +608,14 @@ private:
         stSearchMods = regDword(L"SearchShortcutModifiers", 1);
         stSearchVk = regDword(L"SearchShortcutKey", VK_SPACE);
         stSearchEdgeGlow = regDword(L"SearchEdgeGlow", 1) != 0;
+        stAutoCheckUpdates = regDword(L"AutoCheckUpdates", 1) != 0;
+        if (updCurrentVer.empty()) {
+            updCurrentVer = updater::readFileVersion(updater::currentExePath());
+            if (updCurrentVer.empty()) updCurrentVer = L"1.0.0";
+        }
 
         syncToggleTarget("autostart_elev", stAutostartElevated, true);
+        syncToggleTarget("auto_updates", stAutoCheckUpdates, true);
         syncToggleTarget("top_show", stShowTopPanel, true);
         syncToggleTarget("top_batt", stShowBatteryPct, true);
         syncToggleTarget("top_tray", stUseCustomTray, true);
@@ -932,6 +974,49 @@ private:
                 c.extra = themeLabel();
             }
 
+            addSection(L(L"Updates", L"Updates"));
+            {
+                auto& c = addCard("auto_updates", CTRL_TOGGLE, 0xE895,
+                    L(L"Automatisch controleren op updates", L"Check for updates automatically"),
+                    L(L"Controleert bij het opstarten via GitHub Releases of er een nieuwere versie beschikbaar is.",
+                      L"Checks GitHub Releases at startup for a newer version."));
+                c.boolVal = stAutoCheckUpdates;
+            }
+            {
+                std::wstring title = L(L"Updates controleren", L"Check for updates");
+                std::wstring desc = L(L"Huidige versie: ", L"Current version: ") + updCurrentVer;
+                std::wstring btn = L(L"Nu controleren", L"Check now");
+                bool primary = false;
+                if (updState == UPD_CHECKING) {
+                    desc = L(L"Controleren op GitHub Releases…", L"Checking GitHub Releases…");
+                    btn = L(L"Controleren…", L"Checking…");
+                } else if (updState == UPD_UP_TO_DATE) {
+                    desc = updDetail.empty() ? (L(L"Je gebruikt de nieuwste versie (", L"You're up to date (") + updCurrentVer + L").") : updDetail;
+                    btn = L(L"Opnieuw", L"Check again");
+                } else if (updState == UPD_AVAILABLE) {
+                    title = L(L"Update beschikbaar: v", L"Update available: v") + updVersion;
+                    desc = updDetail.empty() ? L(L"Klaar om te downloaden en installeren.", L"Ready to download and install.") : updDetail;
+                    btn = L(L"Downloaden", L"Download");
+                    primary = true;
+                } else if (updState == UPD_DOWNLOADING) {
+                    title = L(L"Update downloaden…", L"Downloading update…");
+                    desc = updDetail;
+                    btn = std::to_wstring(updProgressPct) + L"%";
+                    primary = true;
+                } else if (updState == UPD_READY_RESTART) {
+                    title = L(L"Update geïnstalleerd", L"Update installed");
+                    desc = L(L"Project Valley wordt opnieuw opgestart…", L"Restarting Project Valley…");
+                    btn = L(L"Herstarten…", L"Restarting…");
+                    primary = true;
+                } else if (updState == UPD_ERROR) {
+                    desc = updDetail.empty() ? L(L"Kan nu niet controleren op updates.", L"Unable to check for updates right now.") : updDetail;
+                    btn = updDownloadFailed ? L(L"Open GitHub", L"Open GitHub") : L(L"Opnieuw", L"Retry");
+                }
+                auto& c = addCard("update_action", CTRL_BUTTON, 0xE896, title, desc);
+                c.extra = btn;
+                c.primaryBtn = primary;
+            }
+
             addSection(L(L"Snelle acties", L"Quick actions"));
             {
                 auto& c = addCard("restart_app", CTRL_BUTTON, 0xE72C,
@@ -1187,8 +1272,7 @@ private:
             addSection(L"Project Valley");
             addCard("about_hero", CTRL_NONE, 0,
                 L"Project Valley",
-                L(L"Versie 1.0 — Native C++20 Desktop Shell (Direct3D 11 · Direct2D · DirectComposition · Windows 11 Mica)",
-                  L"Version 1.0 — Native C++20 Desktop Shell (Direct3D 11 · Direct2D · DirectComposition · Windows 11 Mica)"),
+                L(L"Versie ", L"Version ") + updCurrentVer + L" — Native C++20 Desktop Shell (Direct3D 11 · Direct2D · DirectComposition · Windows 11 Mica)",
                 84.0f);
 
             wchar_t exe[MAX_PATH] = L"";
@@ -1196,6 +1280,49 @@ private:
             addCard("about_exe", CTRL_NONE, 0xE756,
                 L(L"Uitvoerbaar bestand", L"Executable"),
                 exe, 68.0f);
+
+            addSection(L(L"Updates", L"Updates"));
+            {
+                auto& c = addCard("auto_updates", CTRL_TOGGLE, 0xE895,
+                    L(L"Automatisch controleren op updates", L"Check for updates automatically"),
+                    L(L"Controleert bij het opstarten via GitHub Releases of er een nieuwere versie beschikbaar is.",
+                      L"Checks GitHub Releases at startup for a newer version."));
+                c.boolVal = stAutoCheckUpdates;
+            }
+            {
+                std::wstring title = L(L"Updates controleren", L"Check for updates");
+                std::wstring desc = L(L"Huidige versie: ", L"Current version: ") + updCurrentVer;
+                std::wstring btn = L(L"Nu controleren", L"Check now");
+                bool primary = false;
+                if (updState == UPD_CHECKING) {
+                    desc = L(L"Controleren op GitHub Releases…", L"Checking GitHub Releases…");
+                    btn = L(L"Controleren…", L"Checking…");
+                } else if (updState == UPD_UP_TO_DATE) {
+                    desc = updDetail.empty() ? (L(L"Je gebruikt de nieuwste versie (", L"You're up to date (") + updCurrentVer + L").") : updDetail;
+                    btn = L(L"Opnieuw", L"Check again");
+                } else if (updState == UPD_AVAILABLE) {
+                    title = L(L"Update beschikbaar: v", L"Update available: v") + updVersion;
+                    desc = updDetail.empty() ? L(L"Klaar om te downloaden en installeren.", L"Ready to download and install.") : updDetail;
+                    btn = L(L"Downloaden", L"Download");
+                    primary = true;
+                } else if (updState == UPD_DOWNLOADING) {
+                    title = L(L"Update downloaden…", L"Downloading update…");
+                    desc = updDetail;
+                    btn = std::to_wstring(updProgressPct) + L"%";
+                    primary = true;
+                } else if (updState == UPD_READY_RESTART) {
+                    title = L(L"Update geïnstalleerd", L"Update installed");
+                    desc = L(L"Project Valley wordt opnieuw opgestart…", L"Restarting Project Valley…");
+                    btn = L(L"Herstarten…", L"Restarting…");
+                    primary = true;
+                } else if (updState == UPD_ERROR) {
+                    desc = updDetail.empty() ? L(L"Kan nu niet controleren op updates.", L"Unable to check for updates right now.") : updDetail;
+                    btn = updDownloadFailed ? L(L"Open GitHub", L"Open GitHub") : L(L"Opnieuw", L"Retry");
+                }
+                auto& c = addCard("update_action", CTRL_BUTTON, 0xE896, title, desc);
+                c.extra = btn;
+                c.primaryBtn = primary;
+            }
 
             addSection(L(L"Beheer", L"Actions"));
             {
@@ -1705,12 +1832,13 @@ private:
             } else if (it.kind == CTRL_BUTTON || it.kind == CTRL_SHORTCUT) {
                 bool hov = (hoverId == it.id);
                 bool rec = (it.kind == CTRL_SHORTCUT && recordingShortcut);
-                br->SetColor(rec ? accent : ctrlBg(hov));
+                bool useAccent = rec || it.primaryBtn;
+                br->SetColor(useAccent ? accent : ctrlBg(hov));
                 dc->FillRoundedRectangle(D2D1::RoundedRect(cr, 4.0f, 4.0f), br);
-                br->SetColor(rec ? accent : ctrlBorder);
+                br->SetColor(useAccent ? accent : ctrlBorder);
                 dc->DrawRoundedRectangle(D2D1::RoundedRect(cr, 4.0f, 4.0f), br, 1.0f);
                 if (tfSmall) {
-                    br->SetColor(rec ? accentTextOnFill : txtBody);
+                    br->SetColor(useAccent ? accentTextOnFill : txtBody);
                     tfSmall->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                     dc->DrawText(it.extra.c_str(), (UINT32)it.extra.size(), tfSmall, cr, br);
                     tfSmall->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1984,6 +2112,8 @@ private:
             rebuildLayout();
             redraw();
             return;
+        } else if (id == "auto_updates") {
+            flip(stAutoCheckUpdates, L"AutoCheckUpdates");
         } else if (id == "top_show") {
             flip(stShowTopPanel, L"ShowTopPanel");
             if (stShowTopPanel) setRegDword(L"UseNativeTopPanel", 1);
@@ -2150,6 +2280,14 @@ private:
                     if (onRestartApp) onRestartApp();
                 } else if (it.id == "quit_app") {
                     if (onExitApp) onExitApp();
+                } else if (it.id == "update_action") {
+                    if (updState == UPD_AVAILABLE) {
+                        if (onInstallUpdate) onInstallUpdate();
+                    } else if (updState == UPD_ERROR && updDownloadFailed) {
+                        if (onOpenReleasePage) onOpenReleasePage();
+                    } else if (updState == UPD_IDLE || updState == UPD_UP_TO_DATE || updState == UPD_ERROR) {
+                        if (onCheckUpdates) onCheckUpdates();
+                    }
                 } else if (it.id == "search_reset") {
                     stSearchMods = 1;
                     stSearchVk = VK_SPACE;

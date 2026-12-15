@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "ritmo.h"
 #include "taskbar.h"
 #include "autostart.h"
+#include "updater.h"
 #include "dock.h"
 #include "menu.h"
 #include "ricerca.h"
@@ -81,6 +83,125 @@ static void postBackdropSync(UINT msg, int x, int y, int w, int h) {
 static const UINT WM_NVD_OPEN_SEARCH = WM_APP + 8;
 static const UINT WM_NVD_HOTKEY_ACTION_CENTER = WM_APP + 9;
 static const UINT WM_NVD_HOTKEY_WINX = WM_APP + 10;
+static const UINT WM_NVD_UPDATE_EVENT = WM_APP + 11;
+
+static std::wstring gStartupExePath;
+static std::wstring gCurrentVersion;
+static bool gUpdateDryRun = false;
+static updater::ToastWindow gUpdateToast;
+static std::mutex gUpdateMutex;
+static updater::ReleaseInfo gLatestRelease;
+static std::wstring gUpdateError;
+static std::atomic<bool> gUpdateBusy{false};
+static HANDLE gUpdateThread = nullptr;
+
+static std::wstring updLoc(const wchar_t* nl, const wchar_t* en) {
+    return (testi::attuale() == testi::NEDERLANDS) ? nl : en;
+}
+
+static bool spawnUpdateWorker(LPTHREAD_START_ROUTINE fn, LPVOID param = nullptr) {
+    if (gUpdateThread) {
+        CloseHandle(gUpdateThread);
+        gUpdateThread = nullptr;
+    }
+    gUpdateThread = CreateThread(nullptr, 0, fn, param, 0, nullptr);
+    return gUpdateThread != nullptr;
+}
+
+static void startUpdateCheck(bool userInitiated) {
+    if (gUpdateBusy.exchange(true)) {
+        if (userInitiated) {
+            gSettings.setUpdateStatus(settings::Window::UPD_CHECKING,
+                                      updLoc(L"Controle is al bezig…", L"Update check already in progress…"));
+        }
+        return;
+    }
+    if (userInitiated) {
+        gSettings.setUpdateStatus(settings::Window::UPD_CHECKING,
+                                  updLoc(L"Controleren op GitHub Releases…", L"Checking GitHub Releases…"));
+    }
+    auto* worker = +[](LPVOID param) -> DWORD {
+        const bool manual = (param != nullptr);
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        updater::ReleaseInfo rel;
+        int httpStatus = 0;
+        if (updater::checkLatestRelease(rel, &httpStatus)) {
+            if (updater::isNewerVersion(rel.version, gCurrentVersion)) {
+                {
+                    std::lock_guard<std::mutex> lock(gUpdateMutex);
+                    gLatestRelease = std::move(rel);
+                }
+                PostMessageW(gHostWnd, WM_NVD_UPDATE_EVENT, 1, manual ? 1 : 0);
+            } else {
+                PostMessageW(gHostWnd, WM_NVD_UPDATE_EVENT, 2, manual ? 1 : 0);
+            }
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(gUpdateMutex);
+                if (httpStatus == 404) {
+                    gUpdateError = updLoc(L"Nog geen releases gepubliceerd op GitHub.",
+                                          L"No releases published on GitHub yet.");
+                } else {
+                    gUpdateError = updLoc(L"Kan GitHub niet bereiken.",
+                                          L"Could not reach GitHub Releases.");
+                }
+            }
+            PostMessageW(gHostWnd, WM_NVD_UPDATE_EVENT, 3, manual ? 1 : 0);
+        }
+        gUpdateBusy.store(false);
+        CoUninitialize();
+        return 0;
+    };
+    if (!spawnUpdateWorker(worker, userInitiated ? (LPVOID)1 : nullptr)) {
+        gUpdateBusy.store(false);
+        if (userInitiated) {
+            gSettings.setUpdateStatus(settings::Window::UPD_ERROR,
+                                      updLoc(L"Kan updatecontrole niet starten.", L"Failed to start update check."));
+        }
+    }
+}
+
+static void startUpdateDownload() {
+    if (gUpdateBusy.exchange(true)) {
+        const std::wstring msg = updLoc(L"Er is al een update-actie bezig.", L"An update operation is already running.");
+        gUpdateToast.setError(msg);
+        gSettings.setUpdateStatus(settings::Window::UPD_ERROR, msg);
+        return;
+    }
+    gSettings.setUpdateStatus(settings::Window::UPD_DOWNLOADING,
+                              updLoc(L"Downloaden… 0%", L"Downloading… 0%"), L"", 0);
+    auto* worker = +[](LPVOID) -> DWORD {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        updater::ReleaseInfo rel;
+        {
+            std::lock_guard<std::mutex> lock(gUpdateMutex);
+            rel = gLatestRelease;
+        }
+        std::wstring err;
+        int lastStep = -1;
+        const bool ok = updater::installRelease(rel, gStartupExePath, err, [&](double x) {
+            const int pctMilli = (int)std::lround(std::clamp(x, 0.0, 1.0) * 1000.0);
+            if (pctMilli / 10 != lastStep / 10) {
+                lastStep = pctMilli;
+                if (gHostWnd) PostMessageW(gHostWnd, WM_NVD_UPDATE_EVENT, 4, pctMilli);
+            }
+        }, gUpdateDryRun);
+        if (!ok) {
+            std::lock_guard<std::mutex> lock(gUpdateMutex);
+            gUpdateError = err;
+        }
+        if (gHostWnd) PostMessageW(gHostWnd, WM_NVD_UPDATE_EVENT, ok ? 5 : 6, 0);
+        gUpdateBusy.store(false);
+        CoUninitialize();
+        return 0;
+    };
+    if (!spawnUpdateWorker(worker)) {
+        gUpdateBusy.store(false);
+        const std::wstring msg = updLoc(L"Kan download niet starten.", L"Failed to start download.");
+        gUpdateToast.setError(msg);
+        gSettings.setUpdateStatus(settings::Window::UPD_ERROR, msg, L"", 0, true);
+    }
+}
 
 static void openSettingsWindow() {
     gSettings.open(gInst);
@@ -681,6 +802,77 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (gDockOk) gDock.apriMenuWinX();
         return 0;
     }
+    if (m == WM_NVD_UPDATE_EVENT) {
+        if (w == 1) {
+            updater::ReleaseInfo rel;
+            {
+                std::lock_guard<std::mutex> lock(gUpdateMutex);
+                rel = gLatestRelease;
+            }
+            gUpdateToast.showAvailable(rel, gCurrentVersion);
+            gSettings.setUpdateStatus(settings::Window::UPD_AVAILABLE,
+                                      updLoc(L"Nieuwe versie beschikbaar: v", L"New version available: v") + rel.version,
+                                      rel.version, 0, false);
+        } else if (w == 2) {
+            if (l != 0) {
+                gSettings.setUpdateStatus(settings::Window::UPD_UP_TO_DATE,
+                                          updLoc(L"Je gebruikt de nieuwste versie (", L"You're up to date (") + gCurrentVersion + L").");
+            }
+        } else if (w == 3) {
+            if (l != 0) {
+                std::wstring err;
+                {
+                    std::lock_guard<std::mutex> lock(gUpdateMutex);
+                    err = gUpdateError;
+                }
+                gSettings.setUpdateStatus(settings::Window::UPD_ERROR, err, L"", 0, false);
+            }
+        } else if (w == 4) {
+            const double frac = (double)l / 1000.0;
+            const int pct = (int)std::lround(frac * 100.0);
+            gUpdateToast.setProgress(frac);
+            gSettings.setUpdateStatus(settings::Window::UPD_DOWNLOADING,
+                                      updLoc(L"Downloaden… ", L"Downloading… ") + std::to_wstring(pct) + L"%",
+                                      L"", pct, false);
+        } else if (w == 5) {
+            gUpdateToast.setDone();
+            gSettings.setUpdateStatus(settings::Window::UPD_READY_RESTART,
+                                      updLoc(L"Geïnstalleerd. Herstarten…", L"Installed. Restarting…"),
+                                      L"", 100, false);
+            SetTimer(h, 4, 900, nullptr);
+        } else if (w == 6) {
+            std::wstring err;
+            {
+                std::lock_guard<std::mutex> lock(gUpdateMutex);
+                err = gUpdateError;
+            }
+            gUpdateToast.setError(err);
+            gSettings.setUpdateStatus(settings::Window::UPD_ERROR, err, L"", 0, true);
+        }
+        return 0;
+    }
+    if (m == WM_TIMER && w == 3) {
+        KillTimer(h, 3);
+        if (readRegDword(L"AutoCheckUpdates", 1) != 0) {
+            startUpdateCheck(false);
+        }
+        return 0;
+    }
+    if (m == WM_TIMER && w == 4) {
+        KillTimer(h, 4);
+        gUpdateToast.hideAnimated();
+        SetTimer(h, 5, 260, nullptr);
+        return 0;
+    }
+    if (m == WM_TIMER && w == 5) {
+        KillTimer(h, 5);
+        if (!gUpdateDryRun) {
+            gSettings.destroy();
+            gTopPanel.destroy();
+            PostQuitMessage(2);
+        }
+        return 0;
+    }
     if (m == WM_TIMER && w == 2) {
         gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
         return 0;
@@ -743,7 +935,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         if (argv) LocalFree(argv);
         if (guardianPid != 0) {
-            return taskbar::runGuardian(guardianPid);
+            return taskbar::runGuardian(guardianPid, []() {
+                updater::recoverInterruptedSwap(updater::currentExePath());
+            });
         }
         if (runService) {
             return autostart::runServiceMain();
@@ -754,6 +948,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     gInst = inst;
+    gStartupExePath = updater::currentExePath();
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(nullptr);
 
@@ -770,6 +965,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool autostartWait = false;
     bool restarted = false;
     bool openSettingsOnStart = false;
+    std::wstring fakeVersion;
     int trayX = 0, trayY = 0;
     for (int i = 1; argv && i < argc; i++) {
         if (!wcscmp(argv[i], L"--parent-pid") && i + 1 < argc) {
@@ -794,6 +990,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             restarted = true;
         } else if (!wcscmp(argv[i], L"--open-settings")) {
             openSettingsOnStart = true;
+        } else if (!wcscmp(argv[i], L"--fake-version") && i + 1 < argc) {
+            fakeVersion = argv[++i];
+        } else if (!wcscmp(argv[i], L"--dry-run-update")) {
+            gUpdateDryRun = true;
         }
     }
     if (argv) LocalFree(argv);
@@ -906,9 +1106,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
-    // Clean up any leftover AppBars from a previous crash and start crash-recovery guardian
+    // Clean up any leftover AppBars or previous update artifacts and start crash-recovery guardian
     dock::togliAppbarRimasta();
     taskbar::cleanupLeftoverTopPanelAppbar();
+    updater::cleanupArtifacts(gStartupExePath);
+    gCurrentVersion = !fakeVersion.empty() ? fakeVersion : updater::readFileVersion(gStartupExePath);
+    if (gCurrentVersion.empty()) gCurrentVersion = L"1.0.0";
     gCleanExitEvent = taskbar::createCleanExitEvent();
     taskbar::startGuardian();
 
@@ -1031,6 +1234,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             PostQuitMessage(0);
         }
     };
+    gSettings.onCheckUpdates = []() { startUpdateCheck(true); };
+    gSettings.onInstallUpdate = []() { startUpdateDownload(); };
+    gSettings.onOpenReleasePage = []() {
+        std::wstring url = updater::GITHUB_RELEASES_FALLBACK;
+        {
+            std::lock_guard<std::mutex> lock(gUpdateMutex);
+            if (!gLatestRelease.pageUrl.empty()) url = gLatestRelease.pageUrl;
+        }
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    };
+    gUpdateToast.onDownload = []() { startUpdateDownload(); };
     if (openSettingsOnStart) {
         openSettingsWindow();
     }
@@ -1038,6 +1252,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetTimer(gHostWnd, 1, 500, nullptr);
     gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
     SetTimer(gHostWnd, 2, 250, nullptr);
+    SetTimer(gHostWnd, 3, 15000, nullptr);
     gKeyThread = CreateThread(nullptr, 0, keyboardHookThread, nullptr, 0, &gKeyThreadId);
 
     const DWORD fl = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -1076,6 +1291,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (running && needsFrame()) renderFrame();
     }
 
+    updater::stop();
+    if (gUpdateThread) {
+        WaitForSingleObject(gUpdateThread, 5000);
+        CloseHandle(gUpdateThread);
+        gUpdateThread = nullptr;
+    }
     if (gKeyThread) {
         if (gKeyThreadId) PostThreadMessageW(gKeyThreadId, WM_QUIT, 0, 0);
         WaitForSingleObject(gKeyThread, 1000);
@@ -1087,9 +1308,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (gHostWnd) {
         KillTimer(gHostWnd, 1);
         KillTimer(gHostWnd, 2);
+        KillTimer(gHostWnd, 3);
+        KillTimer(gHostWnd, 4);
+        KillTimer(gHostWnd, 5);
         DestroyWindow(gHostWnd);
     }
 
+    gUpdateToast.destroy();
     gSettings.destroy();
     gTopPanel.destroy();
 
@@ -1115,14 +1340,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     OleUninitialize();
 
     if (standaloneRestart) {
-        wchar_t exe[MAX_PATH] = L"";
-        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        if (n > 0 && n < MAX_PATH) {
-            std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --restarted";
+        const std::wstring exe = !gStartupExePath.empty() ? gStartupExePath : updater::currentExePath();
+        if (!exe.empty()) {
+            std::wstring cmd = L"\"" + exe + L"\" --restarted";
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
             }
