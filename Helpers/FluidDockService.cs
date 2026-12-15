@@ -35,7 +35,7 @@ namespace NextValleyDock.Helpers
         private FluidDockService()
         {
             CreateKillOnCloseJob();
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => Stop();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (!Program.SettingsOnly) Stop(); };
         }
 
         public bool IsRunning
@@ -80,10 +80,13 @@ namespace NextValleyDock.Helpers
 
             try
             {
-                IntPtr hostHwnd = FindWindow(HostClassName, null);
-                if (hostHwnd != IntPtr.Zero && WmQuit != 0)
+                if (proc != null || !Program.SettingsOnly)
                 {
-                    PostMessage(hostHwnd, WmQuit, IntPtr.Zero, IntPtr.Zero);
+                    IntPtr hostHwnd = FindWindow(HostClassName, null);
+                    if (hostHwnd != IntPtr.Zero && WmQuit != 0)
+                    {
+                        PostMessage(hostHwnd, WmQuit, IntPtr.Zero, IntPtr.Zero);
+                    }
                 }
 
                 if (proc != null)
@@ -107,6 +110,22 @@ namespace NextValleyDock.Helpers
             }
         }
 
+        private static string ResolveNativeExePath()
+        {
+            string primary = Path.Combine(AppContext.BaseDirectory, "FluidDock", "ProjectValley.exe");
+            if (File.Exists(primary)) return primary;
+            return Path.Combine(AppContext.BaseDirectory, "FluidDock", "NextValleyFluidDock.exe");
+        }
+
+        public static void BroadcastReloadSettings()
+        {
+            IntPtr hostHwnd = FindWindow(HostClassName, null);
+            if (hostHwnd != IntPtr.Zero && WmReloadSettings != 0)
+            {
+                PostMessage(hostHwnd, WmReloadSettings, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+
         public bool ToggleTrayPopup(int anchorX, int anchorY, IntPtr parentHwnd)
         {
             IntPtr hostHwnd = FindWindow(HostClassName, null);
@@ -118,7 +137,7 @@ namespace NextValleyDock.Helpers
             }
 
             // Dock is disabled: launch lightweight standalone C++ tray flyout
-            string exePath = Path.Combine(AppContext.BaseDirectory, "FluidDock", "NextValleyFluidDock.exe");
+            string exePath = ResolveNativeExePath();
             if (!File.Exists(exePath)) return false;
 
             try
@@ -152,7 +171,7 @@ namespace NextValleyDock.Helpers
             }
 
             // Dock is disabled: launch lightweight standalone C++ Action Center flyout
-            string exePath = Path.Combine(AppContext.BaseDirectory, "FluidDock", "NextValleyFluidDock.exe");
+            string exePath = ResolveNativeExePath();
             if (!File.Exists(exePath)) return false;
 
             try
@@ -195,7 +214,7 @@ namespace NextValleyDock.Helpers
 
         private void StartProcessLocked()
         {
-            string exePath = Path.Combine(AppContext.BaseDirectory, "FluidDock", "NextValleyFluidDock.exe");
+            string exePath = ResolveNativeExePath();
             if (!File.Exists(exePath))
             {
                 Debug.WriteLine($"[FluidDockService] Executable not found: {exePath}");

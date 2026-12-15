@@ -31,6 +31,7 @@
 #include "systray.h"
 #include "actioncenter.h"
 #include "topbar.h"
+#include "settings.h"
 
 namespace {
 
@@ -43,6 +44,8 @@ static ricerca::Ricerca gSearch;
 static systray::Flyout gTray;
 static actioncenter::Flyout gActionCenter;
 static topbar::Panel gTopPanel;
+static settings::Window gSettings;
+static HINSTANCE gInst = nullptr;
 static bool gShowDock = true;
 static bool gDockOk = false;
 static HWND gHostWnd = nullptr;
@@ -77,6 +80,10 @@ static void postBackdropSync(UINT msg, int x, int y, int w, int h) {
 static const UINT WM_NVD_OPEN_SEARCH = WM_APP + 8;
 static const UINT WM_NVD_HOTKEY_ACTION_CENTER = WM_APP + 9;
 
+static void openSettingsWindow() {
+    gSettings.open(gInst);
+}
+
 // FluidWin low-level keyboard hook for:
 // 1) Win-key -> Dock Start Menu replacement (when DockStartMenu is ON)
 // 2) Customizable Search shortcut (default Alt + Space, when SearchEnabled is ON)
@@ -89,6 +96,7 @@ static std::atomic<bool> gSearchEdgeGlow{true};
 static std::atomic<DWORD> gSearchMods{1};          // MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4, MOD_WIN=8
 static std::atomic<DWORD> gSearchVk{VK_SPACE};     // default Space
 static std::atomic<bool> gUseCustomActionCenter{true};
+static std::atomic<bool> gRecordingShortcut{false};
 static std::atomic<ULONGLONG> gHeartbeat{0};
 static HHOOK gKeyHook = nullptr;
 static HANDLE gKeyThread = nullptr;
@@ -104,7 +112,7 @@ static bool uiAlive() {
 }
 
 static LRESULT CALLBACK onLowLevelKey(int code, WPARAM w, LPARAM l) {
-    if (code == HC_ACTION) {
+    if (code == HC_ACTION && !gRecordingShortcut.load(std::memory_order_relaxed)) {
         const KBDLLHOOKSTRUCT* k = (const KBDLLHOOKSTRUCT*)l;
         if (!(k->flags & LLKHF_INJECTED)) {
             const bool isWin = k->vkCode == VK_LWIN || k->vkCode == VK_RWIN;
@@ -458,6 +466,7 @@ static void applySettings(bool initial = false) {
     if (!initial) {
         const bool wantDock = readRegDword(L"ShowDock", 1) != 0;
         if (wantDock != gShowDock) {
+            gSettings.destroy();
             gTopPanel.destroy();
             PostQuitMessage(2);
             return;
@@ -481,10 +490,11 @@ static void applySettings(bool initial = false) {
     gTray.refreshGlass();
     gActionCenter.refreshGlass();
     if (gTopPanel.handle()) gTopPanel.reloadSettings();
+    gSettings.refreshAppearance();
 }
 
 static bool needsFrame() {
-    return (gDockOk && gDock.serveFotogramma()) || gTopPanel.isAnimating() || gActionCenter.isAnimating() || gTray.isAnimating();
+    return (gDockOk && gDock.serveFotogramma()) || gTopPanel.isAnimating() || gActionCenter.isAnimating() || gTray.isAnimating() || gSettings.isAnimating();
 }
 
 static HMONITOR monitorDelRitmo() {
@@ -515,6 +525,9 @@ static void renderFrame() {
     }
     if (gTray.isAnimating()) {
         gTray.stepAnimation(t);
+    }
+    if (gSettings.isAnimating()) {
+        gSettings.stepAnimation(t);
     }
     if (!waited) DwmFlush();
     if (!needsFrame()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
@@ -585,7 +598,12 @@ static LRESULT CALLBACK hostWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         gTopPanel.setActionCenterOpen(gActionCenter.isOpen());
         return 0;
     }
+    if (m == WM_NVD_OPEN_SETTINGS && WM_NVD_OPEN_SETTINGS) {
+        openSettingsWindow();
+        return 0;
+    }
     if (m == WM_NVD_QUIT && WM_NVD_QUIT) {
+        gSettings.destroy();
         gTray.close(true);
         gActionCenter.close(true);
         gTopPanel.destroy();
@@ -694,6 +712,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
     }
 
+    gInst = inst;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(nullptr);
 
@@ -707,6 +726,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     DWORD parentPid = 0;
     bool trayOnly = false;
     bool actionCenterOnly = false;
+    bool autostartWait = false;
+    bool restarted = false;
+    bool openSettingsOnStart = false;
     int trayX = 0, trayY = 0;
     for (int i = 1; argv && i < argc; i++) {
         if (!wcscmp(argv[i], L"--parent-pid") && i + 1 < argc) {
@@ -725,9 +747,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             actionCenterOnly = true;
             trayX = _wtoi(argv[++i]);
             trayY = _wtoi(argv[++i]);
+        } else if (!wcscmp(argv[i], L"--autostart")) {
+            autostartWait = true;
+        } else if (!wcscmp(argv[i], L"--restarted")) {
+            restarted = true;
+        } else if (!wcscmp(argv[i], L"--open-settings")) {
+            openSettingsOnStart = true;
         }
     }
     if (argv) LocalFree(argv);
+
+    if (autostartWait && !trayOnly && !actionCenterOnly) {
+        for (int i = 0; i < 50; i++) {
+            if (FindWindowW(L"Shell_TrayWnd", nullptr)) break;
+            Sleep(100);
+        }
+    }
 
     WM_TASKBAR_CREATED = RegisterWindowMessageW(L"TaskbarCreated");
     WM_NVD_RELOAD_SETTINGS = RegisterWindowMessageW(L"NextValley.FluidDock.ReloadSettings");
@@ -766,11 +801,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             PostQuitMessage(0);
         }
     };
-    gActionCenter.onOpenSettings = []() {
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
-            PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
-        }
-    };
+    gActionCenter.onOpenSettings = []() { openSettingsWindow(); };
     auto queryTopPanel = [](HWND& outBehind, int& outPanelBottom) -> bool {
         outBehind = gTopPanel.bottomMostHandle();
         outPanelBottom = gTopPanel.bottomEdge();
@@ -814,9 +845,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         gParentProc = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
     }
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, MUTEX_NAME);
-    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (mutex) CloseHandle(mutex);
+    HANDLE mutex = nullptr;
+    for (int attempt = 0; attempt < (restarted ? 15 : 1); attempt++) {
+        mutex = CreateMutexW(nullptr, TRUE, MUTEX_NAME);
+        if (mutex && GetLastError() != ERROR_ALREADY_EXISTS) break;
+        if (mutex) { CloseHandle(mutex); mutex = nullptr; }
+        if (restarted) Sleep(100);
+    }
+    if (!mutex) {
+        if (openSettingsOnStart) {
+            if (HWND existing = FindWindowW(HOST_CLASS, nullptr)) {
+                PostMessageW(existing, WM_NVD_OPEN_SETTINGS, 0, 0);
+            }
+        }
         if (gParentProc) CloseHandle(gParentProc);
         OleUninitialize();
         return 0;
@@ -835,7 +876,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.hInstance = inst;
     wc.lpszClassName = HOST_CLASS;
     RegisterClassW(&wc);
-    gHostWnd = CreateWindowExW(0, HOST_CLASS, L"NextValleyFluidDock", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    gHostWnd = CreateWindowExW(0, HOST_CLASS, L"Project Valley", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
 
     gShowDock = readRegDword(L"ShowDock", 1) != 0;
 
@@ -858,11 +899,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 PostMessageW(gParentHwnd, WM_NVD_POSITION_CHANGED, (WPARAM)lato, 0);
             }
         };
-        gDock.impostazioni = [](const RECT*) {
-            if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
-                PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
-            }
-        };
+        gDock.impostazioni = [](const RECT*) { openSettingsWindow(); };
         gDock.esci = []() {
             if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
                 PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
@@ -911,11 +948,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             gSearch.apri();
         }
     };
-    gTopPanel.onOpenSettings = []() {
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
-            PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
-        }
-    };
+    gTopPanel.onOpenSettings = []() { openSettingsWindow(); };
     gTopPanel.onExitApp = []() {
         if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
             PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
@@ -929,6 +962,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         };
     }
     gTopPanel.init(inst);
+
+    gSettings.onSettingsChanged = []() { applySettings(false); };
+    gSettings.onRecordingChanged = [](bool r) { gRecordingShortcut.store(r, std::memory_order_relaxed); };
+    gSettings.onWindowStateChanged = []() {
+        if (gDockOk) {
+            gDock.segnaCambiamento();
+            gDock.controllaFinestre(true);
+        }
+    };
+    gSettings.onRestartApp = []() {
+        gSettings.destroy();
+        gTopPanel.destroy();
+        PostQuitMessage(2);
+    };
+    gSettings.onExitApp = []() {
+        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_EXIT_APP) {
+            PostMessageW(gParentHwnd, WM_NVD_EXIT_APP, 0, 0);
+        } else {
+            PostQuitMessage(0);
+        }
+    };
+    if (openSettingsOnStart) {
+        openSettingsWindow();
+    }
 
     SetTimer(gHostWnd, 1, 500, nullptr);
     gHeartbeat.store(GetTickCount64(), std::memory_order_relaxed);
@@ -948,11 +1005,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     menu::fasciaDock = [](HMONITOR m) { return gDockOk ? gDock.fasciaSu(m) : RECT{}; };
 
     gSearch.elencoApp = []() { return gDockOk ? gDock.elencoApp() : std::vector<std::pair<std::wstring, std::wstring>>{}; };
-    gSearch.apriImpostazioni = []() {
-        if (gParentHwnd && IsWindow(gParentHwnd) && WM_NVD_OPEN_SETTINGS) {
-            PostMessageW(gParentHwnd, WM_NVD_OPEN_SETTINGS, 0, 0);
-        }
-    };
+    gSearch.apriImpostazioni = []() { openSettingsWindow(); };
     gSearch.conOnda = []() { return gSearchEdgeGlow.load(std::memory_order_relaxed); };
 
     MSG msg{};
@@ -989,6 +1042,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         DestroyWindow(gHostWnd);
     }
 
+    gSettings.destroy();
     gTopPanel.destroy();
 
     if (gDockOk) {
@@ -1004,9 +1058,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         gCleanExitEvent = nullptr;
     }
 
+    const int exitCode = (int)msg.wParam;
+    const bool standaloneRestart = (exitCode == 2 && !gParentProc);
+
     if (gParentProc) CloseHandle(gParentProc);
     ReleaseMutex(mutex);
     CloseHandle(mutex);
     OleUninitialize();
-    return (int)msg.wParam;
+
+    if (standaloneRestart) {
+        wchar_t exe[MAX_PATH] = L"";
+        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --restarted";
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
+    }
+    return exitCode;
 }

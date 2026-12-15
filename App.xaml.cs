@@ -28,6 +28,14 @@ namespace NextValleyDock
         {
             try
             {
+                if (Program.SettingsOnly)
+                {
+                    Helpers.SettingsManager.SettingChanged += (_, _) => Helpers.FluidDockService.BroadcastReloadSettings();
+                    var sw = new Views.SettingsWindow();
+                    sw.Activate();
+                    return;
+                }
+
                 m_window = new MainWindow();
                 WinUIEx.WindowExtensions.SetIcon(m_window, "Assets/Project-Valley-Logo.png");
                 bool showLegacyPanel = Helpers.SettingsManager.ShowTopPanel && !Helpers.SettingsManager.UseNativeTopPanel;
