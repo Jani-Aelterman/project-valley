@@ -794,12 +794,17 @@ inline auto Motore::aggiungiAlDock(const std::wstring& nome, const std::wstring&
 
 // Accensione: come il pulsante dello Start
 inline auto Motore::menuEnergia(POINT pt) -> void {
-    const int s = (int)menu::mostra({menu::voce(testi::t(L"Sospendi", L"Sleep"), 1, L'\uE708'),
-                                     menu::voce(testi::t(L"Riavvia", L"Restart"), 2, L'\uE777'),
-                                     menu::voce(testi::t(L"Arresta il sistema", L"Shut down"), 3, L'\uE7E8'),
-                                     menu::separatore(),
-                                     menu::voce(testi::t(L"Blocca", L"Lock"), 4, L'\uE72E'),
-                                     menu::voce(testi::t(L"Disconnetti", L"Sign out"), 5, L'\uF3B1')}, pt, launcher, true);
+    std::vector<menu::Voce> items;
+    items.push_back(menu::voce(testi::t(L"Sospendi", L"Sleep"), 1, L'\uE708'));
+    if (dock::isHibernateOptionShown()) {
+        items.push_back(menu::voce(testi::t(L"Ibernazione", L"Hibernate"), 6, L'\uE823'));
+    }
+    items.push_back(menu::voce(testi::t(L"Arresta il sistema", L"Shut down"), 3, L'\uE7E8'));
+    items.push_back(menu::voce(testi::t(L"Riavvia", L"Restart"), 2, L'\uE777'));
+    items.push_back(menu::separatore());
+    items.push_back(menu::voce(testi::t(L"Blocca", L"Lock"), 4, L'\uE72E'));
+    items.push_back(menu::voce(testi::t(L"Disconnetti", L"Sign out"), 5, L'\uF3B1'));
+    const int s = (int)menu::mostra(items, pt, launcher, true);
     lSopraEnergia = false; lDirty = true;
     if (s <= 0) return;
     chiudiLauncher();
@@ -836,6 +841,7 @@ inline auto Motore::energia(int s) -> void {
     const DWORD motivo = SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED;
     // le app con lavoro non salvato possono fermare riavvio e arresto (nessun EWX_FORCE), come dallo Start
     if (s == 1) SetSuspendState(FALSE, FALSE, FALSE);
+    else if (s == 6) SetSuspendState(TRUE, FALSE, FALSE);
     else if (s == 2) ExitWindowsEx(EWX_REBOOT, motivo);
     else if (s == 3) ExitWindowsEx(EWX_SHUTDOWN | EWX_POWEROFF | 0x00400000 /* EWX_HYBRID_SHUTDOWN: avvio rapido */, motivo);
     else if (s == 5) ExitWindowsEx(EWX_LOGOFF, 0);

@@ -106,6 +106,7 @@ inline const wchar_t* olandese(const wchar_t* en) {
         {L"Uninstall", L"Verwijderen"},
         {L"Uninstall…", L"Verwijderen…"},
         {L"Sleep", L"Slaapstand"},
+        {L"Hibernate", L"Sluimerstand"},
         {L"Restart", L"Opnieuw opstarten"},
         {L"Shut down", L"Afsluiten"},
         {L"Lock", L"Vergrendelen"},

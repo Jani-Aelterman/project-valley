@@ -97,6 +97,22 @@ static void togliAppbarRimasta() {
     if (!IsWindow(ab.hWnd) || (GetClassNameW(ab.hWnd, c, 64) && !wcscmp(c, L"FluidWin.DockIcone"))) SHAppBarMessage(ABM_REMOVE, &ab);
     RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR, L"Appbar");
 }
+inline bool isHibernateOptionShown() {
+    if (!IsPwrHibernateAllowed()) return false;
+    DWORD show = 0, sz = sizeof(show);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FlyoutMenuSettings",
+                     L"ShowHibernateOption", RRF_RT_REG_DWORD, nullptr, &show, &sz) == ERROR_SUCCESS) {
+        return show != 0;
+    }
+    sz = sizeof(show);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE,
+                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FlyoutMenuSettings",
+                     L"ShowHibernateOption", RRF_RT_REG_DWORD, nullptr, &show, &sz) == ERROR_SUCCESS) {
+        return show != 0;
+    }
+    return false;
+}
 static const UINT_PTR TIMER_INVIO = 7;   // "icone nascoste": Invio poco dopo Win+B
 static const UINT_PTR TIMER_BORDO = 8;   // dock nascosto: controlla se il mouse arriva sul bordo in basso
 static const UINT_PTR TIMER_DOPO = 9;    // launcher o centro di controllo da aprire quando l'altro ha finito di chiudersi
@@ -5246,6 +5262,9 @@ private:
         HMENU subPower = CreatePopupMenu();
         AppendMenuW(subPower, MF_STRING, 101, T(L"Afmelden", L"Sign out").c_str());
         AppendMenuW(subPower, MF_STRING, 102, T(L"Slaapstand", L"Sleep").c_str());
+        if (isHibernateOptionShown()) {
+            AppendMenuW(subPower, MF_STRING, 105, T(L"Sluimerstand", L"Hibernate").c_str());
+        }
         AppendMenuW(subPower, MF_STRING, 103, T(L"Afsluiten", L"Shut down").c_str());
         AppendMenuW(subPower, MF_STRING, 104, T(L"Opnieuw opstarten", L"Restart").c_str());
         menu::Voce vp = menu::voce(T(L"Afsluiten of afmelden", L"Shut down or sign out"), 0);
@@ -5291,7 +5310,18 @@ private:
                 else if (desktopRipristinabile()) ripristinaDesktop();
                 break;
             case 101: ExitWindowsEx(EWX_LOGOFF, 0); break;
-            case 102: SetSuspendState(FALSE, FALSE, FALSE); break;
+            case 102:
+            case 105: {
+                HANDLE tok = nullptr;
+                if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
+                    TOKEN_PRIVILEGES tp{}; tp.PrivilegeCount = 1; tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                    LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &tp.Privileges[0].Luid);
+                    AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+                    CloseHandle(tok);
+                }
+                SetSuspendState(s == 105 ? TRUE : FALSE, FALSE, FALSE);
+                break;
+            }
             case 103: ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /t 0", nullptr, SW_HIDE); break;
             case 104: ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/r /t 0", nullptr, SW_HIDE); break;
             default: break;
