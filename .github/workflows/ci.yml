@@ -1,0 +1,41 @@
+name: CI Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ProjectValley (x64 Release)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build native ProjectValley.exe
+        shell: pwsh
+        run: |
+          & .\FluidDock\build.ps1 -Platform x64 -Configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify binary metadata
+        shell: pwsh
+        run: |
+          $exe = Get-Item ".\FluidDock\ProjectValley.exe"
+          Write-Host "Built: $($exe.FullName) ($($exe.Length) bytes)"
+          Write-Host "FileVersion: $($exe.VersionInfo.FileVersion)"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectValley-x64-ci
+          path: FluidDock/ProjectValley.exe
+          retention-days: 14

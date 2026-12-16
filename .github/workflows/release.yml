@@ -1,0 +1,121 @@
+name: Release & WinGet Publish
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+      publish_winget:
+        description: 'Update WinGet package (requires WINGET_TOKEN secret)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Release & WinGet
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $raw = "${{ inputs.version }}".Trim()
+            $pre = ("${{ inputs.prerelease }}" -eq "true")
+          } else {
+            $raw = "${{ github.ref_name }}".Trim()
+            $pre = ($raw -match '-')
+          }
+          $ver = $raw -replace '^[vV]', ''
+          if ($ver -notmatch '^\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid version '$raw'. Expected format like v1.0.1 or 1.0.1"
+          }
+          $tag = "v$ver"
+          if ($ver -match '-') { $pre = $true }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$($pre.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release: tag=$tag version=$ver prerelease=$pre"
+
+      - name: Build ProjectValley.exe (Release)
+        shell: pwsh
+        run: |
+          & .\FluidDock\build.ps1 -Platform x64 -Configuration Release -Version "${{ steps.meta.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify embedded version matches tag
+        shell: pwsh
+        run: |
+          $exe = Get-Item ".\FluidDock\ProjectValley.exe"
+          $fv = $exe.VersionInfo.FileVersion
+          $coreVer = ("${{ steps.meta.outputs.version }}" -split '-')[0]
+          Write-Host "Embedded FileVersion: $fv (expected prefix: $coreVer)"
+          if (-not $fv.StartsWith($coreVer)) {
+            throw "FileVersion '$fv' does not match release version '$coreVer'"
+          }
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $dist = ".\dist"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+
+          $exeDest = Join-Path $dist "ProjectValley.exe"
+          Copy-Item ".\FluidDock\ProjectValley.exe" $exeDest -Force
+
+          $zipPath = Join-Path $dist "ProjectValley-$ver.zip"
+          Compress-Archive -Path $exeDest -DestinationPath $zipPath -Force
+
+          $hashes = @($zipPath, $exeDest) | ForEach-Object {
+            $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()
+            "$h  $(Split-Path $_ -Leaf)"
+          }
+          $hashes | Out-File -FilePath (Join-Path $dist "SHA256SUMS.txt") -Encoding utf8NoBOM
+          Get-Content (Join-Path $dist "SHA256SUMS.txt")
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Project Valley ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: dist/*
+
+      - name: Publish to WinGet
+        if: env.WINGET_TOKEN != '' && steps.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_winget)
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        uses: vedantmgoyal9/winget-releaser@latest
+        with:
+          identifier: ${{ vars.WINGET_PACKAGE_ID || 'JaniAelterman.ProjectValley' }}
+          version: ${{ steps.meta.outputs.version }}
+          installers-regex: 'ProjectValley-.*\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+      - name: WinGet setup notice (when WINGET_TOKEN is not configured)
+        if: env.WINGET_TOKEN == ''
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        shell: pwsh
+        run: |
+          Write-Host "Skipping WinGet publish because secrets.WINGET_TOKEN is not configured yet."

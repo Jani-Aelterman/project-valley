@@ -1,10 +1,27 @@
 #include <winver.h>
 
+#ifndef PV_VER_MAJOR
+#define PV_VER_MAJOR 1
+#endif
+#ifndef PV_VER_MINOR
+#define PV_VER_MINOR 0
+#endif
+#ifndef PV_VER_PATCH
+#define PV_VER_PATCH 0
+#endif
+#ifndef PV_VER_BUILD
+#define PV_VER_BUILD 0
+#endif
+
+#define PV_STR_RAW(x) #x
+#define PV_MAKE_VER_STR(a, b, c, d) PV_STR_RAW(a.b.c.d)
+#define PV_VER_STR PV_MAKE_VER_STR(PV_VER_MAJOR, PV_VER_MINOR, PV_VER_PATCH, PV_VER_BUILD)
+
 1 ICON "..\\Assets\\Project-Valley-Logo-Rounded.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION PV_VER_MAJOR,PV_VER_MINOR,PV_VER_PATCH,PV_VER_BUILD
+PRODUCTVERSION PV_VER_MAJOR,PV_VER_MINOR,PV_VER_PATCH,PV_VER_BUILD
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -17,11 +34,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Project Valley"
             VALUE "FileDescription", "Project Valley Desktop Shell"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", PV_VER_STR
             VALUE "InternalName", "ProjectValley"
             VALUE "OriginalFilename", "ProjectValley.exe"
             VALUE "ProductName", "Project Valley"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", PV_VER_STR
         END
     END
     BLOCK "VarFileInfo"
