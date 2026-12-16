@@ -101,11 +101,18 @@ jobs:
           generate_release_notes: true
           files: dist/*
 
-      - name: Publish to WinGet
-        if: env.WINGET_TOKEN != '' && steps.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_winget)
+      - name: Check WinGet configuration
+        id: winget_cfg
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        uses: vedantmgoyal9/winget-releaser@latest
+        shell: pwsh
+        run: |
+          $hasToken = -not [string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)
+          "enabled=$($hasToken.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish to WinGet
+        if: steps.winget_cfg.outputs.enabled == 'true' && steps.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_winget)
+        uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: ${{ vars.WINGET_PACKAGE_ID || 'JaniAelterman.ProjectValley' }}
           version: ${{ steps.meta.outputs.version }}
@@ -113,9 +120,7 @@ jobs:
           token: ${{ secrets.WINGET_TOKEN }}
 
       - name: WinGet setup notice (when WINGET_TOKEN is not configured)
-        if: env.WINGET_TOKEN == ''
-        env:
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        if: steps.winget_cfg.outputs.enabled != 'true'
         shell: pwsh
         run: |
           Write-Host "Skipping WinGet publish because secrets.WINGET_TOKEN is not configured yet."
